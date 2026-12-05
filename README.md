@@ -45,14 +45,8 @@ Existing tools check API deprecations (kubent, Pluto), schemas (kubeconform) or 
 ## Install
 
 ```
-# Homebrew (macOS, Linux)
-brew install kubeport/tap/kubeport
-
 # Go
 go install github.com/vikozs/kubeport/cmd/kubeport@latest
-
-# kubectl / oc plugin
-kubectl krew install port      # then: kubectl port check ...
 
 # Binary
 curl -fsSL https://github.com/vikozs/kubeport/releases/latest/download/kubeport_linux_amd64.tar.gz | tar xz
