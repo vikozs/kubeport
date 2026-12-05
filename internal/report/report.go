@@ -9,9 +9,9 @@ import (
 	"sort"
 	"strings"
 
-	"github.com/kubeport/kubeport/internal/catalog"
-	"github.com/kubeport/kubeport/internal/rules"
-	"github.com/kubeport/kubeport/internal/targets"
+	"github.com/vikozs/kubeport/internal/catalog"
+	"github.com/vikozs/kubeport/internal/rules"
+	"github.com/vikozs/kubeport/internal/targets"
 )
 
 // TargetResult is the outcome for one target.

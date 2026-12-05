@@ -4,8 +4,8 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/kubeport/kubeport/internal/catalog"
-	"github.com/kubeport/kubeport/internal/model"
+	"github.com/vikozs/kubeport/internal/catalog"
+	"github.com/vikozs/kubeport/internal/model"
 )
 
 func init() {

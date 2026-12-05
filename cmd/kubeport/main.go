@@ -9,13 +9,13 @@ import (
 	"path/filepath"
 	"strings"
 
-	"github.com/kubeport/kubeport/internal/catalog"
-	"github.com/kubeport/kubeport/internal/loader"
-	"github.com/kubeport/kubeport/internal/model"
-	"github.com/kubeport/kubeport/internal/report"
-	"github.com/kubeport/kubeport/internal/rules"
-	"github.com/kubeport/kubeport/internal/targets"
-	"github.com/kubeport/kubeport/internal/translate"
+	"github.com/vikozs/kubeport/internal/catalog"
+	"github.com/vikozs/kubeport/internal/loader"
+	"github.com/vikozs/kubeport/internal/model"
+	"github.com/vikozs/kubeport/internal/report"
+	"github.com/vikozs/kubeport/internal/rules"
+	"github.com/vikozs/kubeport/internal/targets"
+	"github.com/vikozs/kubeport/internal/translate"
 )
 
 // version is set by the build (-ldflags "-X main.version=...").

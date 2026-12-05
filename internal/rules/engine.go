@@ -6,9 +6,9 @@ import (
 	"sort"
 	"strings"
 
-	"github.com/kubeport/kubeport/internal/catalog"
-	"github.com/kubeport/kubeport/internal/model"
-	"github.com/kubeport/kubeport/internal/targets"
+	"github.com/vikozs/kubeport/internal/catalog"
+	"github.com/vikozs/kubeport/internal/model"
+	"github.com/vikozs/kubeport/internal/targets"
 )
 
 // Severity of a finding. Higher is worse.

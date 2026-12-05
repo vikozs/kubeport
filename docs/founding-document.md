@@ -201,7 +201,7 @@ GitHub Action:
 ## 9. Governance and community
 
 - **License:** Apache-2.0 for code; CC-BY-4.0 for rule documentation. No CLA, DCO sign-off only.
-- **Repo:** `github.com/kubeport/kubeport` (name subject to trademark and namespace check before announcement; fallbacks: `portakube`, `shiftcheck`, `k8sport`).
+- **Repo:** `github.com/vikozs/kubeport` (name subject to trademark and namespace check before announcement; fallbacks: `portakube`, `shiftcheck`, `k8sport`).
 - **Governance:** single maintainer at start with a written path to a maintainer team after v0.4 (two external maintainers with merge rights, decisions by lazy consensus, public roadmap board). Adopt the CNCF Code of Conduct from day one.
 - **Contribution surface designed for non-Go contributors:** rules are YAML + CEL, target facts are YAML, fixtures are plain manifests. A first-time contributor can add a rule with a test in under an hour; that is the bar.
 - **Vendor neutrality:** treat k3s, upstream and OpenShift symmetrically. A rule that fires only against OpenShift must have a mirror consideration for the other direction. Red Hat, SUSE/Rancher, and cloud providers are invited to own their target definitions but no vendor owns the project.

@@ -142,7 +142,7 @@ footer a{color:var(--muted)}
   <div class="wrap">
     <a class="brand" href="/" aria-label="kubeport home"><i aria-hidden="true">kp</i>kubeport<span class="ver">v0.1.0</span></a>
     <nav aria-label="Sections">
-      <a href="#targets">Targets</a><a href="#translate">Translate</a><a href="#rules">Rules</a><a href="#install">Install</a><a href="#ci">CI</a><a href="https://github.com/kubeport/kubeport">GitHub</a>
+      <a href="#targets">Targets</a><a href="#translate">Translate</a><a href="#rules">Rules</a><a href="#install">Install</a><a href="#ci">CI</a><a href="https://github.com/vikozs/kubeport">GitHub</a>
     </nav>
   </div>
 </header>
@@ -154,7 +154,7 @@ footer a{color:var(--muted)}
     <p class="lede">kubeport is a portability linter and translator for Kubernetes workloads. Point it at your manifests or Helm chart, say where they run today and where they need to run next, and it tells you exactly what will break there. Then it rewrites what it safely can.</p>
     <div class="cta">
       <a class="btn btn-primary" href="#install">Install</a>
-      <a class="btn btn-ghost" href="https://github.com/kubeport/kubeport">Source on GitHub</a>
+      <a class="btn btn-ghost" href="https://github.com/vikozs/kubeport">Source on GitHub</a>
       <code>brew install kubeport/tap/kubeport</code>
     </div>
   </div>
@@ -169,7 +169,7 @@ footer a{color:var(--muted)}
 <button class="tab" role="tab" id="tab-2" aria-controls="pane-2" aria-selected="false" data-target="k8s:1.32/eks"><span class="tab-flag">--to k8s:1.32/eks</span><span class="tab-row"><span class="tab-name">Kubernetes 1.32<small>Amazon EKS</small></span><span class="tab-verdict v-blocked" aria-label="4 errors, 2 warnings">4·2·3</span></span></button>
 <button class="tab" role="tab" id="tab-3" aria-controls="pane-3" aria-selected="false" data-target="k8s:1.34/talos"><span class="tab-flag">--to k8s:1.34/talos</span><span class="tab-row"><span class="tab-name">Kubernetes 1.34<small>Talos, PSA restricted</small></span><span class="tab-verdict v-blocked" aria-label="8 errors, 3 warnings">8·3·1</span></span></button>
     </div>
-    <div class="term-legend">same six manifests · errors·warnings·info per target · every line below is real output of kubeport 0.1.0 on <a href="https://github.com/kubeport/kubeport/tree/main/fixtures/k3s-app" style="color:inherit">fixtures/k3s-app</a></div>
+    <div class="term-legend">same six manifests · errors·warnings·info per target · every line below is real output of kubeport 0.1.0 on <a href="https://github.com/vikozs/kubeport/tree/main/fixtures/k3s-app" style="color:inherit">fixtures/k3s-app</a></div>
     <pre class="term-out" id="pane-0" role="tabpanel" aria-labelledby="tab-0" hidden><span class="t-head">kubeport 0.1.0 · 6 objects · k3s:1.31 -&gt; k3s:1.31</span>
 <span class="t-err">ERROR</span>  <span class="t-rule">stor/rwx-unsupported            </span> <span class="t-obj">StatefulSet/uploads</span>  <span class="t-path">spec.volumeClaimTemplates[0].spec.accessModes</span>
 <span class="t-msg">       claim "shared" asks for ReadWriteMany on StorageClass "local-path", which only provides</span>
@@ -448,12 +448,12 @@ footer a{color:var(--muted)}
     <div class="install">
       <div><span class="lbl">macOS, Linux</span><pre>brew install kubeport/tap/kubeport
 kubeport check --to openshift:4.19 ./deploy</pre></div>
-      <div><span class="lbl">Go</span><pre>go install github.com/kubeport/kubeport/cmd/kubeport@latest</pre></div>
+      <div><span class="lbl">Go</span><pre>go install github.com/vikozs/kubeport/cmd/kubeport@latest</pre></div>
       <div><span class="lbl">kubectl, oc plugin</span><pre>kubectl krew install port
 kubectl port check --to k3s:1.31 ./overlays/edge
 oc port check --to openshift:4.19 -f ./chart</pre></div>
-      <div><span class="lbl">Windows, PowerShell</span><pre>$v = (irm https://api.github.com/repos/kubeport/kubeport/releases/latest).tag_name
-curl.exe -LO "https://github.com/kubeport/kubeport/releases/download/$v/kubeport_$($v.TrimStart('v'))_windows_amd64.zip"
+      <div><span class="lbl">Windows, PowerShell</span><pre>$v = (irm https://api.github.com/repos/vikozs/kubeport/releases/latest).tag_name
+curl.exe -LO "https://github.com/vikozs/kubeport/releases/download/$v/kubeport_$($v.TrimStart('v'))_windows_amd64.zip"
 Expand-Archive kubeport_*_windows_amd64.zip -DestinationPath $env:LOCALAPPDATA\kubeport
 <span class="c"># add $env:LOCALAPPDATA\kubeport to PATH</span></pre></div>
       <div><span class="lbl">From a live namespace</span><pre>kubectl get deploy,sts,svc,ingress,pvc -n shop -o yaml |
@@ -473,11 +473,11 @@ helm template shop ./chart | kubeport check --to k3s:1.31 -</pre></div>
         <h2>In CI, before it reaches the cluster.</h2>
         <p class="lead">Exit 1 on errors (configurable), SARIF for GitHub code scanning, a Markdown compatibility matrix for your README, and a shields.io badge endpoint. Also a pre-commit hook and a Tekton task.</p>
         <h3 id="profile">Your cluster as a target</h3>
-        <p class="lead">Platform teams write a profile once: the StorageClasses, Ingress class, installed CRDs and admission level of the real cluster. Application teams point their pipelines at it. <code>kubeport profile init</code> writes the starter file; <a href="https://github.com/kubeport/kubeport/blob/main/docs/profiles.md">schema</a>.</p>
+        <p class="lead">Platform teams write a profile once: the StorageClasses, Ingress class, installed CRDs and admission level of the real cluster. Application teams point their pipelines at it. <code>kubeport profile init</code> writes the starter file; <a href="https://github.com/vikozs/kubeport/blob/main/docs/profiles.md">schema</a>.</p>
       </div>
       <div>
 <pre class="code"><span class="c"># .github/workflows/portability.yml</span>
-<span class="k">- uses:</span> kubeport/kubeport/action@v1
+<span class="k">- uses:</span> vikozs/kubeport/action@v1
   <span class="k">with:</span>
     <span class="k">path:</span> ./chart
     <span class="k">from:</span> k3s:1.31
@@ -509,7 +509,7 @@ helm template shop ./chart | kubeport check --to k3s:1.31 -</pre></div>
 <footer>
   <div class="wrap">
     <div>kubeport is open source under Apache-2.0, vendor-neutral, DCO sign-off, no CLA. Code of conduct: CNCF.</div>
-    <div><a href="https://github.com/kubeport/kubeport">GitHub</a> · <a href="https://github.com/kubeport/kubeport/blob/main/docs/founding-document.md">Founding document</a> · <a href="https://github.com/kubeport/kubeport/blob/main/CONTRIBUTING.md">Contributing</a> · <a href="https://kosir.info">kosir.info</a></div>
+    <div><a href="https://github.com/vikozs/kubeport">GitHub</a> · <a href="https://github.com/vikozs/kubeport/blob/main/docs/founding-document.md">Founding document</a> · <a href="https://github.com/vikozs/kubeport/blob/main/CONTRIBUTING.md">Contributing</a> · <a href="https://kosir.info">kosir.info</a></div>
   </div>
 </footer>
 

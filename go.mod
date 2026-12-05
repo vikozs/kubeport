@@ -1,4 +1,4 @@
-module github.com/kubeport/kubeport
+module github.com/vikozs/kubeport
 
 go 1.22
 

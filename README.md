@@ -49,13 +49,13 @@ Existing tools check API deprecations (kubent, Pluto), schemas (kubeconform) or 
 brew install kubeport/tap/kubeport
 
 # Go
-go install github.com/kubeport/kubeport/cmd/kubeport@latest
+go install github.com/vikozs/kubeport/cmd/kubeport@latest
 
 # kubectl / oc plugin
 kubectl krew install port      # then: kubectl port check ...
 
 # Binary
-curl -fsSL https://github.com/kubeport/kubeport/releases/latest/download/kubeport_linux_amd64.tar.gz | tar xz
+curl -fsSL https://github.com/vikozs/kubeport/releases/latest/download/kubeport_linux_amd64.tar.gz | tar xz
 ```
 
 Windows (PowerShell): download the `windows_amd64.zip` from the releases page, or `go install` as above. Releases are signed with cosign; see the release notes for the verify command.
@@ -117,7 +117,7 @@ Facts about each target (admission model, default SCC or PSA level, Ingress cont
 ## CI
 
 ```yaml
-- uses: kubeport/kubeport/action@v1
+- uses: vikozs/kubeport/action@v1
   with:
     path: ./chart
     from: k3s:1.31
