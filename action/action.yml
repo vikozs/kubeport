@@ -51,7 +51,7 @@ runs:
           v=$(curl -fsSL https://api.github.com/repos/vikozs/kubeport/releases/latest | sed -n 's/.*"tag_name": *"\(v[^"]*\)".*/\1/p')
         fi
         os=$(uname -s | tr '[:upper:]' '[:lower:]'); arch=$(uname -m); case "$arch" in x86_64) arch=amd64;; aarch64|arm64) arch=arm64;; esac
-        curl -fsSL "https://github.com/vikozs/kubeport/releases/download/${v}/kubeport_${v#v}_${os}_${arch}.tar.gz" | tar -xz -C /tmp kubeport
+        curl -fsSL "https://github.com/vikozs/kubeport/releases/download/${v}/kubeport_${os}_${arch}.tar.gz" | tar -xz -C /tmp kubeport
         sudo install -m 0755 /tmp/kubeport /usr/local/bin/kubeport
         kubeport version
     - name: run kubeport

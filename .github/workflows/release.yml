@@ -1,11 +1,13 @@
 name: release
+
 on:
   push:
     tags: ["v*"]
+
 permissions:
-  contents: write
-  id-token: write   # cosign keyless
-  packages: write
+  contents: write   # create the GitHub release
+  id-token: write   # keyless cosign signing (OIDC)
+
 jobs:
   goreleaser:
     runs-on: ubuntu-latest
@@ -20,8 +22,8 @@ jobs:
       - uses: anchore/sbom-action/download-syft@v0
       - uses: goreleaser/goreleaser-action@v6
         with:
+          distribution: goreleaser
           version: "~> v2"
           args: release --clean
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          HOMEBREW_TAP_TOKEN: ${{ secrets.HOMEBREW_TAP_TOKEN }}

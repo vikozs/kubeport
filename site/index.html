@@ -155,7 +155,7 @@ footer a{color:var(--muted)}
     <div class="cta">
       <a class="btn btn-primary" href="#install">Install</a>
       <a class="btn btn-ghost" href="https://github.com/vikozs/kubeport">Source on GitHub</a>
-      <code>brew install kubeport/tap/kubeport</code>
+      <code>go install github.com/vikozs/kubeport/cmd/kubeport@latest</code>
     </div>
   </div>
 
@@ -446,15 +446,11 @@ footer a{color:var(--muted)}
     <h2>Install</h2>
     <p class="lead">One static binary, no dependencies, no cluster access, no network calls. Helm charts and Kustomize overlays are rendered with the <code>helm</code>, <code>kustomize</code>, <code>kubectl</code> or <code>oc</code> already on your PATH.</p>
     <div class="install">
-      <div><span class="lbl">macOS, Linux</span><pre>brew install kubeport/tap/kubeport
-kubeport check --to openshift:4.19 ./deploy</pre></div>
+      <div><span class="lbl">Linux, amd64</span><pre>curl -fsSL https://github.com/vikozs/kubeport/releases/latest/download/kubeport_linux_amd64.tar.gz | tar xz
+./kubeport check --to openshift:4.19 ./deploy</pre></div>
       <div><span class="lbl">Go</span><pre>go install github.com/vikozs/kubeport/cmd/kubeport@latest</pre></div>
-      <div><span class="lbl">kubectl, oc plugin</span><pre>kubectl krew install port
-kubectl port check --to k3s:1.31 ./overlays/edge
-oc port check --to openshift:4.19 -f ./chart</pre></div>
-      <div><span class="lbl">Windows, PowerShell</span><pre>$v = (irm https://api.github.com/repos/vikozs/kubeport/releases/latest).tag_name
-curl.exe -LO "https://github.com/vikozs/kubeport/releases/download/$v/kubeport_$($v.TrimStart('v'))_windows_amd64.zip"
-Expand-Archive kubeport_*_windows_amd64.zip -DestinationPath $env:LOCALAPPDATA\kubeport
+      <div><span class="lbl">Windows, PowerShell</span><pre>curl.exe -LO "https://github.com/vikozs/kubeport/releases/latest/download/kubeport_windows_amd64.zip"
+Expand-Archive kubeport_windows_amd64.zip -DestinationPath $env:LOCALAPPDATA\kubeport
 <span class="c"># add $env:LOCALAPPDATA\kubeport to PATH</span></pre></div>
       <div><span class="lbl">From a live namespace</span><pre>kubectl get deploy,sts,svc,ingress,pvc -n shop -o yaml |
   kubeport check --from k8s:1.32/eks --to openshift:4.19 -</pre></div>
