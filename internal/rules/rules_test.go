@@ -5,9 +5,9 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/kubeport/kubeport/internal/catalog"
-	"github.com/kubeport/kubeport/internal/loader"
-	"github.com/kubeport/kubeport/internal/targets"
+	"github.com/vikozs/kubeport/internal/catalog"
+	"github.com/vikozs/kubeport/internal/loader"
+	"github.com/vikozs/kubeport/internal/targets"
 )
 
 func run(t *testing.T, fixture, target string) []Finding {

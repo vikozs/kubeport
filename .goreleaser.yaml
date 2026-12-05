@@ -53,4 +53,4 @@ changelog:
     exclude: ["^docs:", "^test:", "^chore:"]
 release:
   footer: |
-    Verify: `cosign verify-blob --certificate checksums.txt.pem --signature checksums.txt.sig --certificate-identity-regexp 'https://github.com/kubeport/kubeport' --certificate-oidc-issuer https://token.actions.githubusercontent.com checksums.txt`
+    Verify: `cosign verify-blob --certificate checksums.txt.pem --signature checksums.txt.sig --certificate-identity-regexp 'https://github.com/vikozs/kubeport' --certificate-oidc-issuer https://token.actions.githubusercontent.com checksums.txt`

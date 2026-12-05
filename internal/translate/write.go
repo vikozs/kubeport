@@ -8,7 +8,7 @@ import (
 
 	"github.com/goccy/go-yaml"
 
-	"github.com/kubeport/kubeport/internal/model"
+	"github.com/vikozs/kubeport/internal/model"
 )
 
 // key order used when re-serialising a modified object. Unlisted keys follow

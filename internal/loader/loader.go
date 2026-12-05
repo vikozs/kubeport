@@ -15,7 +15,7 @@ import (
 
 	"github.com/goccy/go-yaml"
 
-	"github.com/kubeport/kubeport/internal/model"
+	"github.com/vikozs/kubeport/internal/model"
 )
 
 // Options tune how inputs are rendered.

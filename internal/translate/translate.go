@@ -10,9 +10,9 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/kubeport/kubeport/internal/model"
-	"github.com/kubeport/kubeport/internal/rules"
-	"github.com/kubeport/kubeport/internal/targets"
+	"github.com/vikozs/kubeport/internal/model"
+	"github.com/vikozs/kubeport/internal/rules"
+	"github.com/vikozs/kubeport/internal/targets"
 )
 
 // Change is one applied rewrite.

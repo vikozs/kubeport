@@ -4,7 +4,7 @@ The site is one static page in `site/` (plus `_headers`). It is built for Cloudf
 
 ## First deploy
 
-1. Cloudflare dashboard: Workers & Pages, Create, Pages, **Connect to Git**, pick `kubeport/kubeport`.
+1. Cloudflare dashboard: Workers & Pages, Create, Pages, **Connect to Git**, pick `vikozs/kubeport`.
 2. Build settings: framework preset **None**, build command *(empty)*, build output directory `site`.
 3. Deploy. You get `kubeport.pages.dev`.
 4. **Custom domains**: add `kubeport.kosir.info`. Because `kosir.info` is already on Cloudflare, the CNAME (`kubeport` to `kubeport.pages.dev`) is created for you; otherwise add it by hand, proxied.
