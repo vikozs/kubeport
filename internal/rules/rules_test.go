@@ -46,7 +46,9 @@ func TestK3sAppOnOpenShift(t *testing.T) {
 		t.Errorf("rules fired:\n got %v\nwant %v", got, want)
 	}
 	s := Summarise(fs)
-	if s.Errors != 8 || s.Warnings != 3 || s.Infos != 1 || s.Fixable != 8 {
+	// capabilities and allowPrivilegeEscalation are info: restricted-v2 sets
+	// them itself. The RWX claim has no class to move to, so it is not fixable.
+	if s.Errors != 7 || s.Warnings != 2 || s.Infos != 3 || s.Fixable != 7 {
 		t.Errorf("summary %+v", s)
 	}
 }
@@ -64,7 +66,7 @@ func TestK3sAppOnK3sIsQuiet(t *testing.T) {
 
 func TestOcpAppOnK3s(t *testing.T) {
 	fs := run(t, "ocp-app", "k3s:1.31")
-	want := []string{"img/imagestream-on-non-openshift", "img/latest-tag", "net/route-on-non-openshift", "ocp/deploymentconfig", "ocp/service-ca", "ocp/template-object", "sec/run-as-root"}
+	want := []string{"img/imagestream-on-non-openshift", "img/latest-tag", "net/route-on-non-openshift", "ocp/deploymentconfig", "ocp/service-ca", "ocp/template-object", "sec/capabilities", "sec/run-as-root"}
 	if got := ruleSet(fs); strings.Join(got, ",") != strings.Join(want, ",") {
 		t.Errorf("rules fired:\n got %v\nwant %v", got, want)
 	}

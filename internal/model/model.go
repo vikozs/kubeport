@@ -5,7 +5,9 @@ package model
 
 import (
 	"fmt"
+	"strconv"
 	"strings"
+	"unicode"
 )
 
 // Object is one Kubernetes manifest plus where it came from.
@@ -19,6 +21,56 @@ type Object struct {
 // Bundle is the full set of objects under analysis.
 type Bundle struct {
 	Objects []*Object
+	// Other holds, per source, the documents that are not Kubernetes objects
+	// (comments, values, separators). They are written back where they were.
+	Other map[string][]Doc
+	// Roots maps a file to the input directory it was found in.
+	Roots map[string]string
+	// Rendered holds the text of sources that are not files on disk (stdin,
+	// helm:<chart>, kustomize:<dir>).
+	Rendered map[string]string
+	// Skipped lists inputs that could not be read, with the reason. A bundle
+	// with skipped files is incomplete.
+	Skipped []string
+	// Notes are remarks for the person running the tool.
+	Notes []string
+}
+
+// Doc is a document that is not a Kubernetes object.
+type Doc struct {
+	Index int
+	Raw   string
+}
+
+// Service finds a Service of the bundle by name. The namespace has to match
+// only when both sides state one.
+func (b *Bundle) Service(namespace, name string) *Object {
+	for _, o := range b.Objects {
+		if o.Kind() == "Service" && o.Group() == "" && o.Name() == name && SameNamespace(o.Namespace(), namespace) {
+			return o
+		}
+	}
+	return nil
+}
+
+// SameNamespace compares two namespaces; an unset one matches everything,
+// because it is decided at apply time.
+func SameNamespace(a, b string) bool { return a == b || a == "" || b == "" }
+
+// Printable makes text from a manifest safe to print: control characters are
+// escaped, and "::" and "##[" are broken up, because GitHub Actions reads them
+// as commands in the output of a step.
+func Printable(s string) string {
+	var b strings.Builder
+	for _, r := range s {
+		if r != '\t' && (unicode.IsControl(r) || r == '\u2028' || r == '\u2029' || unicode.Is(unicode.Bidi_Control, r)) {
+			q := strconv.QuoteRuneToASCII(r)
+			b.WriteString(q[1 : len(q)-1])
+			continue
+		}
+		b.WriteRune(r)
+	}
+	return strings.NewReplacer("::", ": :", "##[", "## [").Replace(b.String())
 }
 
 func (o *Object) APIVersion() string { return str(o.Data["apiVersion"]) }

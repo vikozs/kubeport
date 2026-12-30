@@ -1,11 +1,11 @@
   api/crd-missing                      Custom resource whose API group is not known on the target
-  api/deprecated                       API version deprecated on the target's Kubernetes release
+F api/deprecated                       API version deprecated on the target's Kubernetes release
 F api/removed                          API version removed on the target's Kubernetes release
   img/imagestream-on-non-openshift     ImageStream reference outside OpenShift
   img/latest-tag                       Image uses :latest or no tag
   k3s/traefik-crd                      Traefik custom resource outside k3s
 F net/foreign-ingress-annotations      Ingress annotations for a controller the target does not run
-  net/ingress-class-missing            Ingress without ingressClassName on a target with no default class
+  net/ingress-class-missing            Ingress whose class nothing on the target serves
 F net/ingress-on-openshift             Ingress that the OpenShift Router cannot honour
   net/network-policy-default           No NetworkPolicy on a default-deny target
 F net/route-on-non-openshift           OpenShift Route on a target without the Route API
@@ -23,7 +23,7 @@ F sec/fixed-uid                        Hard-coded runAsUser on an arbitrary-UID 
   sec/psp-usage                        PodSecurityPolicy object
 F sec/run-as-root                      Container may run as root
   sec/scc-annotation                   OpenShift SCC reference on a non-OpenShift target
-F sec/seccomp-profile                  No seccomp profile
+F sec/seccomp-profile                  No seccomp profile, or Unconfined
   stor/rwx-unsupported                 ReadWriteMany on a class that cannot provide it
 F stor/storageclass-missing            StorageClass not available on the target
 

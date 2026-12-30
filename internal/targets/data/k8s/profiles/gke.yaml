@@ -3,6 +3,7 @@ display: Google GKE
 ingress:
   default_class: gce
   controller: gce
+  class_annotation: true   # the GKE controller does not read spec.ingressClassName
   annotation_prefixes: [kubernetes.io/ingress., cloud.google.com/, networking.gke.io/]
 load_balancer: true
 storage:

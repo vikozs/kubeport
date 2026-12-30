@@ -5,12 +5,11 @@ package translate
 
 import (
 	"fmt"
-	"regexp"
 	"sort"
-	"strconv"
 	"strings"
 
 	"github.com/vikozs/kubeport/internal/model"
+	"github.com/vikozs/kubeport/internal/ocptemplate"
 	"github.com/vikozs/kubeport/internal/rules"
 	"github.com/vikozs/kubeport/internal/targets"
 )
@@ -48,24 +47,38 @@ func (r *Result) change(o *model.Object, rule, desc string) {
 }
 
 func (r *Result) note(o *model.Object, rule, msg string) {
-	r.Notes = append(r.Notes, Note{Object: o.Ref(), Source: o.Source, Rule: rule, Message: msg})
+	n := Note{Object: o.Ref(), Source: o.Source, Rule: rule, Message: msg}
+	for _, have := range r.Notes {
+		if have == n {
+			return
+		}
+	}
+	r.Notes = append(r.Notes, n)
+}
+
+type key struct {
+	obj  *model.Object
+	rule string
 }
 
 // Apply rewrites the bundle in place for one target and returns what it did.
-func Apply(b *model.Bundle, to *targets.Target, findings []rules.Finding, only map[string]bool) *Result {
+// A rewrite can bring up new findings (the objects of an expanded Template, the
+// pods of a converted DeploymentConfig), so it repeats until nothing changes.
+func Apply(c *rules.Context, opt rules.Options) *Result {
 	res := &Result{Modified: map[*model.Object]bool{}, Replaced: map[*model.Object][]*model.Object{}}
-	c := &rules.Context{To: to, Bundle: b}
-
-	type key struct {
-		obj  *model.Object
-		rule string
-	}
 	done := map[key]bool{}
+	for before := -1; len(res.Changes) != before; {
+		before = len(res.Changes)
+		res.pass(c, rules.Run(c, opt), done)
+	}
+	sort.SliceStable(res.Changes, func(i, j int) bool { return res.Changes[i].Source < res.Changes[j].Source })
+	return res
+}
+
+func (res *Result) pass(c *rules.Context, findings []rules.Finding, done map[key]bool) {
+	b, to := c.Bundle, c.To
 	for _, f := range findings {
 		if !f.Fixable || f.Obj() == nil {
-			continue
-		}
-		if len(only) > 0 && !only[f.Rule] {
 			continue
 		}
 		k := key{f.Obj(), f.Rule}
@@ -86,19 +99,19 @@ func Apply(b *model.Bundle, to *targets.Target, findings []rules.Finding, only m
 		case "sec/seccomp-profile":
 			fixSeccomp(res, obj)
 		case "stor/storageclass-missing":
-			fixStorageClass(res, obj, to)
+			fixStorageClass(res, obj, to, b)
 		case "net/route-on-non-openshift":
 			routeToIngress(res, obj, to, b)
 		case "net/ingress-on-openshift":
-			ingressToRoute(res, obj, c)
+			ingressToRoute(res, obj, b)
 		case "net/foreign-ingress-annotations":
 			fixIngressClass(res, obj, to)
 		case "api/removed", "api/deprecated":
-			fixAPIVersion(res, obj)
+			fixAPIVersion(res, obj, f.Rule, to)
 		case "ocp/template-object":
 			expandTemplate(res, obj)
 		case "ocp/deploymentconfig":
-			dcToDeployment(res, obj)
+			dcToDeployment(res, obj, b)
 		}
 	}
 
@@ -114,8 +127,6 @@ func Apply(b *model.Bundle, to *targets.Target, findings []rules.Finding, only m
 		}
 		b.Objects = objs
 	}
-	sort.SliceStable(res.Changes, func(i, j int) bool { return res.Changes[i].Source < res.Changes[j].Source })
-	return res
 }
 
 // ------------------------------------------------------------- security fixes
@@ -167,7 +178,7 @@ func fixFixedUID(r *Result, o *model.Object) {
 		var removed []string
 		sc := podSC(ps)
 		for _, k := range []string{"runAsUser", "runAsGroup", "fsGroup"} {
-			if n, ok := model.Int64(sc[k]); ok && n != 0 {
+			if n, ok := model.Int64(sc[k]); ok && (n != 0 || k == "fsGroup") {
 				delete(sc, k)
 				removed = append(removed, "pod."+k)
 			}
@@ -248,16 +259,13 @@ func fixSeccomp(r *Result, o *model.Object) {
 
 // -------------------------------------------------------------- storage fix
 
-func fixStorageClass(r *Result, o *model.Object, to *targets.Target) {
+func fixStorageClass(r *Result, o *model.Object, to *targets.Target, b *model.Bundle) {
 	apply := func(spec map[string]any, where string) {
 		class := model.Str(spec["storageClassName"])
-		if class == "" || to.HasStorageClass(class) && len(to.Storage.Classes) > 0 {
+		if class == "" || to.HasStorageClass(class) || rules.BundledClass(b, class) != nil {
 			return
 		}
-		repl := to.Storage.Mapping[class]
-		if repl == "" && len(to.Storage.Classes) > 0 {
-			repl = to.Storage.DefaultClass
-		}
+		repl := to.ReplacementClass(class, rules.WantsRWX(spec))
 		if repl == "" {
 			r.note(o, "stor/storageclass-missing", fmt.Sprintf("%s: no mapping for StorageClass %q on %s; add storage.mapping to a profile", where, class, to.ID()))
 			return
@@ -317,6 +325,62 @@ func metaCopy(o *model.Object, dropPrefixes ...string) (map[string]any, []string
 	return md, dropped
 }
 
+// servicePort translates spec.port.targetPort of a Route, which is a port of
+// the pods, to the port of the Service that an Ingress has to name.
+func servicePort(r *Result, o, service *model.Object, svc string, spec map[string]any) map[string]any {
+	const rule = "net/route-on-non-openshift"
+	want, _ := model.Get(spec, "port.targetPort")
+	if n, ok := model.Int64(want); ok {
+		for _, p := range servicePorts(service) {
+			if pn, ok := model.Int64(p["port"]); ok && podPort(p) == any(n) {
+				return map[string]any{"number": pn}
+			}
+		}
+		if service == nil {
+			r.note(o, rule, fmt.Sprintf("Service %s is not in the input: the Ingress uses port %d, which is the port of the pods; set it to the port of the Service if they differ", svc, n))
+		} else {
+			r.note(o, rule, fmt.Sprintf("no port of Service %s leads to pod port %d; check the Ingress backend", svc, n))
+		}
+		return map[string]any{"number": n}
+	}
+	if s := model.Str(want); s != "" {
+		return map[string]any{"name": s} // both name the port of the Service
+	}
+	if ports := servicePorts(service); len(ports) > 0 {
+		if n, ok := model.Int64(ports[0]["port"]); ok {
+			return map[string]any{"number": n}
+		}
+	}
+	r.note(o, rule, fmt.Sprintf("could not determine the Service port for %s; Ingress backend set to port 80, verify", svc))
+	return map[string]any{"number": int64(80)}
+}
+
+func servicePorts(service *model.Object) []map[string]any {
+	if service == nil {
+		return nil
+	}
+	v, _ := service.Get("spec.ports")
+	var out []map[string]any
+	for _, p := range asList(v) {
+		if m, ok := p.(map[string]any); ok {
+			out = append(out, m)
+		}
+	}
+	return out
+}
+
+// podPort is where a Service port leads: an int64, or the name of a container port.
+func podPort(p map[string]any) any {
+	v := p["targetPort"]
+	if v == nil {
+		v = p["port"]
+	}
+	if n, ok := model.Int64(v); ok {
+		return n
+	}
+	return model.Str(v)
+}
+
 func routeToIngress(r *Result, o *model.Object, to *targets.Target, b *model.Bundle) {
 	spec, _ := o.Data["spec"].(map[string]any)
 	toRef, _ := spec["to"].(map[string]any)
@@ -325,39 +389,22 @@ func routeToIngress(r *Result, o *model.Object, to *targets.Target, b *model.Bun
 		r.note(o, "net/route-on-non-openshift", "Route has no spec.to.name; not converted")
 		return
 	}
-	// Resolve the port.
-	var port map[string]any
-	if p, ok := spec["port"].(map[string]any); ok {
-		if n, ok := model.Int64(p["targetPort"]); ok {
-			port = map[string]any{"number": n}
-		} else if s := model.Str(p["targetPort"]); s != "" {
-			port = map[string]any{"name": s}
-		}
-	}
-	if port == nil {
-		// Fall back to the first port of the Service in the bundle.
-		for _, s := range b.Objects {
-			if s.Kind() == "Service" && s.Name() == svc {
-				if ports, ok := s.Get("spec.ports"); ok {
-					if l := asList(ports); len(l) > 0 {
-						if pm, ok := l[0].(map[string]any); ok {
-							if n, ok := model.Int64(pm["port"]); ok {
-								port = map[string]any{"number": n}
-							}
-						}
-					}
-				}
-			}
-		}
-	}
-	if port == nil {
-		port = map[string]any{"number": int64(80)}
-		r.note(o, "net/route-on-non-openshift", fmt.Sprintf("could not determine the Service port for %s; Ingress backend set to port 80, verify", svc))
-	}
+	port := servicePort(r, o, b.Service(o.Namespace(), svc), svc, spec)
 	md, dropped := metaCopy(o, "haproxy.router.openshift.io/", "openshift.io/", "route.openshift.io/")
 	ann, _ := md["annotations"].(map[string]any)
 	if ann == nil {
 		ann = map[string]any{}
+	}
+	if allow := rules.RouteAllowlist(o); allow != "" {
+		key := rules.SourceRangeAnnotation(to)
+		if key == "" {
+			r.note(o, "net/route-on-non-openshift", "Route admits only "+allow+"; not converted, because the Ingress would be open to everyone")
+			return
+		}
+		ann[key] = allow
+	}
+	if alt := asList(spec["alternateBackends"]); len(alt) > 0 {
+		r.note(o, "net/route-on-non-openshift", fmt.Sprintf("Route splits traffic with %d alternate backend(s); the Ingress sends everything to %s", len(alt), svc))
 	}
 	path := model.Str(spec["path"])
 	if path == "" {
@@ -381,9 +428,12 @@ func routeToIngress(r *Result, o *model.Object, to *targets.Target, b *model.Bun
 		"metadata":   md,
 		"spec":       map[string]any{"rules": []any{rule}},
 	}
-	if to.Ingress.DefaultClass != "" {
+	if to.Ingress.ClassAnnotation {
+		ann["kubernetes.io/ingress.class"] = to.Ingress.DefaultClass
+	} else if to.Ingress.DefaultClass != "" {
 		ing["spec"].(map[string]any)["ingressClassName"] = to.Ingress.DefaultClass
 	}
+	traefik := to.IsK3s() || to.Ingress.DefaultClass == "traefik"
 	if tls, ok := spec["tls"].(map[string]any); ok {
 		term := model.Str(tls["termination"])
 		secret := o.Name() + "-tls"
@@ -394,7 +444,7 @@ func routeToIngress(r *Result, o *model.Object, to *targets.Target, b *model.Bun
 		ing["spec"].(map[string]any)["tls"] = []any{tlsEntry}
 		switch term {
 		case "passthrough":
-			if to.Ingress.DefaultClass == "nginx" || strings.Contains(to.Ingress.Controller, "nginx") {
+			if rules.RunsNginx(to) {
 				ann["nginx.ingress.kubernetes.io/ssl-passthrough"] = "true"
 			} else {
 				r.note(o, "net/route-on-non-openshift", "passthrough termination: the Ingress controller must be configured for TLS passthrough (Traefik needs an IngressRouteTCP); review")
@@ -408,15 +458,28 @@ func routeToIngress(r *Result, o *model.Object, to *targets.Target, b *model.Bun
 		} else if term != "passthrough" {
 			r.note(o, "net/route-on-non-openshift", fmt.Sprintf("Ingress expects a TLS Secret named %q; the Route used the router's default certificate", secret))
 		}
-		if model.Str(tls["insecureEdgeTerminationPolicy"]) == "Redirect" {
-			if strings.Contains(to.Ingress.Controller, "nginx") {
+		switch policy := model.Str(tls["insecureEdgeTerminationPolicy"]); {
+		case policy == "Redirect":
+			if rules.RunsNginx(to) {
 				ann["nginx.ingress.kubernetes.io/ssl-redirect"] = "true"
-			} else if to.IsK3s() || to.Ingress.DefaultClass == "traefik" {
+			} else if traefik {
 				ann["traefik.ingress.kubernetes.io/router.entrypoints"] = "web,websecure"
 				r.note(o, "net/route-on-non-openshift", "HTTP->HTTPS redirect: add a Traefik redirectScheme middleware (not expressible as a plain Ingress annotation)")
 			} else {
 				r.note(o, "net/route-on-non-openshift", "HTTP->HTTPS redirect must be configured on the target's Ingress controller")
 			}
+		case policy == "Allow":
+			if rules.RunsNginx(to) { // it redirects by default as soon as there is TLS
+				ann["nginx.ingress.kubernetes.io/ssl-redirect"] = "false"
+			}
+		case term == "passthrough" || rules.RunsNginx(to):
+			// No plain HTTP: passthrough has none, and ingress-nginx redirects it.
+		case traefik:
+			ann["traefik.ingress.kubernetes.io/router.entrypoints"] = "websecure"
+		case to.Ingress.ClassAnnotation:
+			ann["kubernetes.io/ingress.allow-http"] = "false"
+		default:
+			r.note(o, "net/route-on-non-openshift", "the Route served no plain HTTP; turn it off for this Ingress in the target's controller")
 		}
 	}
 	if len(ann) > 0 {
@@ -431,20 +494,44 @@ func routeToIngress(r *Result, o *model.Object, to *targets.Target, b *model.Bun
 	r.Modified[n] = true
 }
 
-func ingressToRoute(r *Result, o *model.Object, c *rules.Context) {
-	rulesV, _ := o.Get("spec.rules")
-	rl := asList(rulesV)
-	if len(rl) != 1 {
-		r.note(o, "net/ingress-on-openshift", "Ingress has several rules; not converted (one Route per host/path is needed)")
+// routePort translates the Service port an Ingress names to what a Route wants:
+// the name of the Service port, or the number of the port on the pods. nil means
+// that the Route needs none, because the Service has a single port.
+func routePort(r *Result, o, service *model.Object, svc string, port any) any {
+	n, numeric := model.Int64(port)
+	if !numeric {
+		return port // a name is a name in both
+	}
+	ports := servicePorts(service)
+	for _, p := range ports {
+		if pn, ok := model.Int64(p["port"]); !ok || pn != n {
+			continue
+		}
+		if name := model.Str(p["name"]); name != "" {
+			return name
+		}
+		if pod, ok := podPort(p).(int64); ok {
+			return pod
+		}
+		return nil // an unnamed port is the only one
+	}
+	if service == nil {
+		r.note(o, "net/ingress-on-openshift", fmt.Sprintf("Service %s is not in the input: the Route uses port %d, which is the port of the Service; set spec.port.targetPort to the port of the pods if they differ", svc, n))
+	} else {
+		r.note(o, "net/ingress-on-openshift", fmt.Sprintf("Service %s has no port %d; check spec.port of the Route", svc, n))
+	}
+	return n
+}
+
+func ingressToRoute(r *Result, o *model.Object, b *model.Bundle) {
+	if why := rules.IngressToRouteBlocker(o); why != "" {
+		r.note(o, "net/ingress-on-openshift", why+"; not converted")
 		return
 	}
-	rm, _ := rl[0].(map[string]any)
+	rulesV, _ := o.Get("spec.rules")
+	rm, _ := asList(rulesV)[0].(map[string]any)
 	http, _ := rm["http"].(map[string]any)
 	paths := asList(http["paths"])
-	if len(paths) > 1 {
-		r.note(o, "net/ingress-on-openshift", "Ingress has several paths; not converted")
-		return
-	}
 	var backend map[string]any
 	path := ""
 	if len(paths) == 1 {
@@ -472,6 +559,9 @@ func ingressToRoute(r *Result, o *model.Object, c *rules.Context) {
 		}
 	} else if v, ok := backend["servicePort"]; ok {
 		targetPort = v
+	}
+	if targetPort != nil {
+		targetPort = routePort(r, o, b.Service(o.Namespace(), svc), svc, targetPort)
 	}
 	md, dropped := metaCopy(o, "traefik.", "nginx.", "alb.", "kubernetes.io/ingress.", "ingress.kubernetes.io/", "networking.gke.io/", "cloud.google.com/", "kong", "konghq.com/", "projectcontour.io/", "appgw.")
 	spec := map[string]any{
@@ -511,70 +601,36 @@ func fixIngressClass(r *Result, o *model.Object, to *targets.Target) {
 	if spec == nil {
 		return
 	}
-	old := model.Str(spec["ingressClassName"])
-	if old == to.Ingress.DefaultClass {
-		return
-	}
-	spec["ingressClassName"] = to.Ingress.DefaultClass
-	if ann := o.Annotations(); ann != nil {
-		delete(ann, "kubernetes.io/ingress.class")
+	class := to.Ingress.DefaultClass
+	old := rules.IngressClass(o)
+	ann := o.Annotations()
+	delete(spec, "ingressClassName")
+	delete(ann, "kubernetes.io/ingress.class")
+	where := "spec.ingressClassName"
+	if to.Ingress.ClassAnnotation {
+		if old == "gce-internal" { // a load balancer inside the VPC must stay there
+			class = old
+		}
+		where = "class annotation"
+		if ann == nil {
+			ann = map[string]any{}
+			model.Set(o.Data, "metadata.annotations", ann)
+		}
+		ann["kubernetes.io/ingress.class"] = class
+	} else {
+		spec["ingressClassName"] = class
 	}
 	if old == "" {
 		old = "(unset)"
 	}
-	r.change(o, "net/foreign-ingress-annotations", fmt.Sprintf("spec.ingressClassName %s -> %s; controller-specific annotations left in place (ignored by the target)", old, to.Ingress.DefaultClass))
+	r.change(o, "net/foreign-ingress-annotations", fmt.Sprintf("%s %s -> %s; controller-specific annotations left in place (ignored by the target)", where, old, class))
 }
 
 // --------------------------------------------------------------- API versions
 
-var apiReplacement = map[string]string{
-	"extensions/v1beta1 Ingress":                                          "networking.k8s.io/v1",
-	"networking.k8s.io/v1beta1 Ingress":                                   "networking.k8s.io/v1",
-	"networking.k8s.io/v1beta1 IngressClass":                              "networking.k8s.io/v1",
-	"extensions/v1beta1 Deployment":                                       "apps/v1",
-	"extensions/v1beta1 DaemonSet":                                        "apps/v1",
-	"extensions/v1beta1 ReplicaSet":                                       "apps/v1",
-	"extensions/v1beta1 NetworkPolicy":                                    "networking.k8s.io/v1",
-	"apps/v1beta1 Deployment":                                             "apps/v1",
-	"apps/v1beta2 Deployment":                                             "apps/v1",
-	"apps/v1beta1 StatefulSet":                                            "apps/v1",
-	"apps/v1beta2 StatefulSet":                                            "apps/v1",
-	"apps/v1beta2 DaemonSet":                                              "apps/v1",
-	"rbac.authorization.k8s.io/v1beta1 ClusterRole":                       "rbac.authorization.k8s.io/v1",
-	"rbac.authorization.k8s.io/v1beta1 ClusterRoleBinding":                "rbac.authorization.k8s.io/v1",
-	"rbac.authorization.k8s.io/v1beta1 Role":                              "rbac.authorization.k8s.io/v1",
-	"rbac.authorization.k8s.io/v1beta1 RoleBinding":                       "rbac.authorization.k8s.io/v1",
-	"batch/v1beta1 CronJob":                                               "batch/v1",
-	"policy/v1beta1 PodDisruptionBudget":                                  "policy/v1",
-	"autoscaling/v2beta1 HorizontalPodAutoscaler":                         "autoscaling/v2",
-	"autoscaling/v2beta2 HorizontalPodAutoscaler":                         "autoscaling/v2",
-	"discovery.k8s.io/v1beta1 EndpointSlice":                              "discovery.k8s.io/v1",
-	"events.k8s.io/v1beta1 Event":                                         "events.k8s.io/v1",
-	"node.k8s.io/v1beta1 RuntimeClass":                                    "node.k8s.io/v1",
-	"scheduling.k8s.io/v1beta1 PriorityClass":                             "scheduling.k8s.io/v1",
-	"coordination.k8s.io/v1beta1 Lease":                                   "coordination.k8s.io/v1",
-	"storage.k8s.io/v1beta1 StorageClass":                                 "storage.k8s.io/v1",
-	"storage.k8s.io/v1beta1 CSIDriver":                                    "storage.k8s.io/v1",
-	"storage.k8s.io/v1beta1 CSINode":                                      "storage.k8s.io/v1",
-	"storage.k8s.io/v1beta1 VolumeAttachment":                             "storage.k8s.io/v1",
-	"storage.k8s.io/v1beta1 CSIStorageCapacity":                           "storage.k8s.io/v1",
-	"admissionregistration.k8s.io/v1beta1 MutatingWebhookConfiguration":   "admissionregistration.k8s.io/v1",
-	"admissionregistration.k8s.io/v1beta1 ValidatingWebhookConfiguration": "admissionregistration.k8s.io/v1",
-	"apiextensions.k8s.io/v1beta1 CustomResourceDefinition":               "apiextensions.k8s.io/v1",
-	"certificates.k8s.io/v1beta1 CertificateSigningRequest":               "certificates.k8s.io/v1",
-	"flowcontrol.apiserver.k8s.io/v1beta1 FlowSchema":                     "flowcontrol.apiserver.k8s.io/v1",
-	"flowcontrol.apiserver.k8s.io/v1beta2 FlowSchema":                     "flowcontrol.apiserver.k8s.io/v1",
-	"flowcontrol.apiserver.k8s.io/v1beta3 FlowSchema":                     "flowcontrol.apiserver.k8s.io/v1",
-	"flowcontrol.apiserver.k8s.io/v1beta1 PriorityLevelConfiguration":     "flowcontrol.apiserver.k8s.io/v1",
-	"flowcontrol.apiserver.k8s.io/v1beta2 PriorityLevelConfiguration":     "flowcontrol.apiserver.k8s.io/v1",
-	"flowcontrol.apiserver.k8s.io/v1beta3 PriorityLevelConfiguration":     "flowcontrol.apiserver.k8s.io/v1",
-}
-
-func fixAPIVersion(r *Result, o *model.Object) {
-	key := o.APIVersion() + " " + o.Kind()
-	repl, ok := apiReplacement[key]
+func fixAPIVersion(r *Result, o *model.Object, rule string, to *targets.Target) {
+	repl, ok := rules.APIRewrite(o)
 	if !ok {
-		r.note(o, "api/removed", "no automatic rewrite for "+key+"; see the deprecation guide")
 		return
 	}
 	old := o.APIVersion()
@@ -582,31 +638,49 @@ func fixAPIVersion(r *Result, o *model.Object) {
 	desc := fmt.Sprintf("apiVersion %s -> %s", old, repl)
 	switch o.Kind() {
 	case "Ingress":
-		desc += convertIngressBackends(r, o)
+		desc += convertIngressBackends(o, to)
 	case "Deployment", "DaemonSet", "ReplicaSet", "StatefulSet":
 		if _, ok := o.Get("spec.selector"); !ok {
 			if labels, ok := o.Get("spec.template.metadata.labels"); ok {
 				model.Set(o.Data, "spec.selector", map[string]any{"matchLabels": labels})
 				desc += "; added required spec.selector from template labels"
 			} else {
-				r.note(o, "api/removed", "apps/v1 requires spec.selector; the template has no labels to derive it from")
+				r.note(o, rule, "apps/v1 requires spec.selector; the template has no labels to derive it from")
 			}
 		}
-	case "HorizontalPodAutoscaler":
-		if old == "autoscaling/v2beta1" {
-			r.note(o, "api/removed", "autoscaling/v2beta1 metrics use targetAverageUtilization/targetAverageValue; v2 uses target.type and target.averageUtilization/averageValue. Review spec.metrics")
+		onDelete := old == "extensions/v1beta1" && o.Kind() == "DaemonSet" || old == "apps/v1beta1" && o.Kind() == "StatefulSet"
+		if _, set := o.Get("spec.updateStrategy.type"); onDelete && !set {
+			model.Set(o.Data, "spec.updateStrategy.type", "OnDelete")
+			desc += "; kept the old default updateStrategy OnDelete"
 		}
-	case "CustomResourceDefinition":
-		r.note(o, "api/removed", "apiextensions v1 requires a structural schema per version and moves validation/subresources under spec.versions[]; review")
-	case "MutatingWebhookConfiguration", "ValidatingWebhookConfiguration":
-		r.note(o, "api/removed", "admissionregistration v1 requires webhooks[].admissionReviewVersions and sideEffects; review")
+	case "HorizontalPodAutoscaler":
+		if v, has := o.Get("spec.metrics"); has && old == "autoscaling/v2beta1" {
+			if m, ok := rules.HPAMetricsV2(v); ok {
+				model.Set(o.Data, "spec.metrics", m)
+				desc += "; converted spec.metrics to the v2 form"
+			}
+		}
+	case "PodDisruptionBudget":
+		if sel, ok := o.Get("spec.selector"); ok {
+			if m, _ := sel.(map[string]any); len(m) == 0 {
+				r.note(o, rule, "an empty spec.selector matched no pods in policy/v1beta1 and matches every pod of the namespace in policy/v1; review")
+			}
+		}
+	case "PriorityLevelConfiguration":
+		if l, _ := o.Get("spec.limited"); l != nil {
+			if m, ok := l.(map[string]any); ok && m["assuredConcurrencyShares"] != nil {
+				m["nominalConcurrencyShares"] = m["assuredConcurrencyShares"]
+				delete(m, "assuredConcurrencyShares")
+				desc += "; renamed assuredConcurrencyShares to nominalConcurrencyShares"
+			}
+		}
 	}
-	r.change(o, "api/removed", desc)
+	r.change(o, rule, desc)
 }
 
 // convertIngressBackends rewrites v1beta1 backend {serviceName, servicePort}
 // into v1 backend {service: {name, port}} and adds pathType.
-func convertIngressBackends(r *Result, o *model.Object) string {
+func convertIngressBackends(o *model.Object, to *targets.Target) string {
 	conv := func(b map[string]any) {
 		if b == nil || b["service"] != nil {
 			return
@@ -642,98 +716,44 @@ func convertIngressBackends(r *Result, o *model.Object) string {
 			}
 		}
 	}
-	if b, ok := o.Data["spec"].(map[string]any)["backend"].(map[string]any); ok {
+	spec, _ := o.Data["spec"].(map[string]any)
+	if b, ok := spec["backend"].(map[string]any); ok {
 		conv(b)
-		o.Data["spec"].(map[string]any)["defaultBackend"] = b
-		delete(o.Data["spec"].(map[string]any), "backend")
+		spec["defaultBackend"] = b
+		delete(spec, "backend")
 		n++
 	}
-	if ann := o.Annotations(); ann != nil {
-		if cls, ok := ann["kubernetes.io/ingress.class"]; ok {
-			if _, has := o.Get("spec.ingressClassName"); !has {
-				model.Set(o.Data, "spec.ingressClassName", cls)
-			}
-			delete(ann, "kubernetes.io/ingress.class")
+	if cls, ok := o.Annotations()["kubernetes.io/ingress.class"]; ok && spec != nil && !to.Ingress.ClassAnnotation {
+		if spec["ingressClassName"] == nil {
+			spec["ingressClassName"] = cls
 		}
+		delete(o.Annotations(), "kubernetes.io/ingress.class")
 	}
 	return fmt.Sprintf("; converted %d backend(s) to v1 shape and set pathType ImplementationSpecific", n)
 }
 
 // ------------------------------------------------------------- Template
 
-var paramRe = regexp.MustCompile(`\$\{\{?([A-Za-z_][A-Za-z0-9_]*)\}?\}`)
-
 func expandTemplate(r *Result, o *model.Object) {
-	params := map[string]string{}
-	var unresolved []string
-	for _, pv := range asList(o.Data["parameters"]) {
-		pm, _ := pv.(map[string]any)
-		name := model.Str(pm["name"])
-		if v, ok := pm["value"]; ok {
-			params[name] = model.Str(v)
-		} else if model.Str(pm["generate"]) != "" {
-			unresolved = append(unresolved, name+" (generated)")
-		} else {
-			unresolved = append(unresolved, name)
-		}
-	}
-	var out []*model.Object
-	for i, ov := range asList(o.Data["objects"]) {
-		om, ok := ov.(map[string]any)
-		if !ok {
-			continue
-		}
-		substituted := substitute(om, params).(map[string]any)
-		out = append(out, &model.Object{Data: substituted, Source: o.Source, Index: o.Index*1000 + i})
+	out, filled, unresolved := ocptemplate.Expand(o)
+	if len(out) == 0 {
+		r.note(o, "ocp/template-object", "Template has no objects; delete it")
+		return
 	}
 	for _, n := range out {
 		r.Modified[n] = true
 	}
 	r.Replaced[o] = out
 	r.Changes = append(r.Changes, Change{Object: o.Ref(), Source: o.Source, Rule: "ocp/template-object",
-		Description: fmt.Sprintf("expanded Template into %d object(s), substituting %d parameter default(s)", len(out), len(params))})
+		Description: fmt.Sprintf("expanded Template into %d object(s), substituting %d parameter default(s)", len(out), filled)})
 	if len(unresolved) > 0 {
-		sort.Strings(unresolved)
 		r.note(o, "ocp/template-object", "parameters without a default were left as ${NAME} placeholders: "+strings.Join(unresolved, ", ")+". Provide values (a Helm values file or envsubst) before applying")
 	}
 }
 
-var wholeTypedRe = regexp.MustCompile(`^\$\{\{([A-Za-z_][A-Za-z0-9_]*)\}\}$`)
-
-func substitute(v any, params map[string]string) any {
-	switch t := v.(type) {
-	case string:
-		// ${{NAME}} on its own means "substitute as a typed value".
-		if m := wholeTypedRe.FindStringSubmatch(t); m != nil {
-			if val, ok := params[m[1]]; ok {
-				return typed(val)
-			}
-			return t
-		}
-		return paramRe.ReplaceAllStringFunc(t, func(m string) string {
-			name := paramRe.FindStringSubmatch(m)[1]
-			if val, ok := params[name]; ok {
-				return val
-			}
-			return m
-		})
-	case map[string]any:
-		for k, vv := range t {
-			t[k] = substitute(vv, params)
-		}
-		return t
-	case []any:
-		for i := range t {
-			t[i] = substitute(t[i], params)
-		}
-		return t
-	}
-	return v
-}
-
 // ------------------------------------------------------ DeploymentConfig
 
-func dcToDeployment(r *Result, o *model.Object) {
+func dcToDeployment(r *Result, o *model.Object, b *model.Bundle) {
 	spec, _ := o.Data["spec"].(map[string]any)
 	md, _ := metaCopy(o, "openshift.io/", "image.openshift.io/")
 	newSpec := map[string]any{}
@@ -813,21 +833,15 @@ func dcToDeployment(r *Result, o *model.Object) {
 	r.Replaced[o] = []*model.Object{n}
 	r.Modified[n] = true
 	r.Changes = append(r.Changes, Change{Object: o.Ref(), Source: o.Source, Rule: "ocp/deploymentconfig", Description: "converted DeploymentConfig to apps/v1 Deployment"})
-}
-
-// typed converts a template parameter string into int, bool or float when it
-// parses as one, mirroring `oc process` behaviour for ${{PARAM}}.
-func typed(s string) any {
-	if n, err := strconv.ParseInt(s, 10, 64); err == nil {
-		return n
+	for _, h := range b.Objects {
+		ref, _ := h.Get("spec.scaleTargetRef")
+		m, _ := ref.(map[string]any)
+		if h.Kind() == "HorizontalPodAutoscaler" && model.SameNamespace(h.Namespace(), o.Namespace()) &&
+			model.Str(m["kind"]) == "DeploymentConfig" && model.Str(m["name"]) == o.Name() {
+			m["kind"], m["apiVersion"] = "Deployment", "apps/v1"
+			r.change(h, "ocp/deploymentconfig", "scaleTargetRef DeploymentConfig -> apps/v1 Deployment "+o.Name())
+		}
 	}
-	if b, err := strconv.ParseBool(s); err == nil {
-		return b
-	}
-	if f, err := strconv.ParseFloat(s, 64); err == nil {
-		return f
-	}
-	return s
 }
 
 func asList(v any) []any {

@@ -143,15 +143,16 @@ def main():
     rules_txt = run("rules")
     rules = []
     for line in rules_txt.split("\n"):
-        m = re.match(r"([F ]) (\S+)\s+(.*)$", line)
+        m = re.match(r"([F ]) (\w+/\S+)\s+(.*)$", line)
         if m:
             rules.append((m.group(2), m.group(3), m.group(1) == "F"))
     cats = {"sec": "Security context and admission", "net": "Networking", "stor": "Storage", "img": "Images", "api": "API versions", "ocp": "OpenShift objects", "k3s": "k3s add-ons", "res": "Resources"}
+    fixmark = '<span class="fixmark" title="autofix available">fix</span>'
     rules_html = []
     for cat, title in cats.items():
         items = [r for r in rules if r[0].startswith(cat + "/")]
         li = "".join(
-            f'<li><code>{esc(rid)}</code>{"<span class=\"fixmark\" title=\"autofix available\">fix</span>" if fix else ""}<span>{esc(t)}</span></li>'
+            f'<li><code>{esc(rid)}</code>{fixmark if fix else ""}<span>{esc(t)}</span></li>'
             for rid, t, fix in items
         )
         rules_html.append(f'<div class="rule-group"><h3>{title}</h3><ul>{li}</ul></div>')

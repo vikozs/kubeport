@@ -64,6 +64,10 @@ kubeport check --to k3s:1.31 ./overlays/edge
 kubectl get deploy,svc,ingress,pvc -n shop -o yaml | kubeport check --from k8s:1.32/eks --to openshift:4.19 -
 ```
 
+A Helm chart is rendered once per target, with that target's Kubernetes version and API groups, so branches on `.Capabilities` come out right. CRDs of the chart are included.
+
+An input that is not read completely fails with exit code 2, because a green check of half the files is worse than none: a file in a directory that is not valid YAML (`--skip-invalid` accepts it), a kustomization that does not build (`--no-render` reads the files as they are), or no Kubernetes objects at all (`--allow-empty`). Links that lead out of the given directory are not followed. The objects of an OpenShift Template are checked as well.
+
 ## Targets
 
 `<distribution>:<version>[/profile]`. Run `kubeport targets` for the shipped list:
@@ -94,35 +98,40 @@ Facts about each target (admission model, default SCC or PSA level, Ingress cont
 
 ## Translate
 
-`kubeport translate --to <target> <path>` prints a unified diff; `--write` applies it (or `--output dir/` writes copies). Only deterministic, behaviour-preserving rewrites are applied; everything else becomes a manual note. Unchanged objects are written back byte for byte.
+`kubeport translate --to <target> <path>` prints a unified diff; `--write` applies it, `--output dir/` writes the changed files there instead, in the same subdirectories. Only deterministic, behaviour-preserving rewrites are applied; everything else becomes a manual note. Unchanged objects, comments and other documents in a file are kept as they are, and `.json` files stay JSON.
+
+The diff hides the values of Secrets and the private keys of Routes, so it can go to a CI log. The written files have them.
 
 | Rewrite | Notes |
 |---|---|
-| Route to Ingress | host, path, backend and port (resolved from the Service when the Route omits it), edge TLS to a `<name>-tls` Secret; passthrough, re-encrypt and redirects get controller-specific notes |
-| Ingress to Route | simple Ingresses (one host, one path) on OpenShift when they carry foreign controller annotations |
-| `ingressClassName` | set to the target's default class |
-| StorageClass | via the target's `storage.mapping`, else the default class |
+| Route to Ingress | host, path, backend and port (pod port to Service port, through the Service in the input), edge TLS to a `<name>-tls` Secret, `ip_whitelist` on nginx and ALB; passthrough, re-encrypt and redirects get controller-specific notes. A Route with an address restriction is not converted where the target cannot express it |
+| Ingress to Route | simple Ingresses (one host, one path, not `Exact`) on OpenShift when they carry foreign controller annotations or class; Service port to pod port |
+| `ingressClassName` | set to the target's default class; on GKE the class annotation, because its controller reads only that |
+| StorageClass | via the target's `storage.mapping`, else the default class; ReadWriteMany claims only to a class that provides it |
 | Fixed UID | drop `runAsUser`/`runAsGroup`/`fsGroup`, keep `runAsNonRoot: true` |
 | restricted hardening | `capabilities.drop: [ALL]`, `allowPrivilegeEscalation: false`, `seccompProfile: RuntimeDefault` |
-| Removed APIs | `apiVersion` rewrite; `extensions/v1beta1` Ingress backends converted to the v1 shape; `apps/v1` selector added |
-| OpenShift Template | expanded into plain objects, parameter defaults substituted, `${{X}}` typed |
-| DeploymentConfig | to `apps/v1` Deployment; triggers and lifecycle hooks listed for follow-up |
+| Removed APIs | `apiVersion` rewrite where the fields allow it; Ingress backends and `autoscaling/v2beta1` metrics converted; `apps/v1` selector added. CRDs, webhooks and certificate requests are left to you |
+| OpenShift Template | expanded into plain objects, parameter defaults substituted, `${{X}}` typed, template labels added |
+| DeploymentConfig | to `apps/v1` Deployment, and autoscalers that point at it; triggers and lifecycle hooks listed for follow-up |
 
 ## CI
 
 ```yaml
-- uses: vikozs/kubeport/action@v1
+- uses: vikozs/kubeport/action@main   # better: a release tag or a commit SHA
   with:
     path: ./chart
     from: k3s:1.31
     to: openshift:4.19/vsphere,k8s:1.32/eks
     fail-on: error
 - uses: github/codeql-action/upload-sarif@v3
+  if: success() || failure()   # also when the check above failed
   with:
     sarif_file: kubeport.sarif
 ```
 
-Output formats: `--format text|json|sarif|matrix|badge`. `matrix` prints a Markdown compatibility table for a README; `badge` prints shields.io endpoint JSON. Exit codes: 0 clean, 1 findings at or above `--fail-on` (default `error`), 2 usage or tool error.
+Output formats: `--format text|json|sarif|matrix|badge`. `matrix` prints a Markdown compatibility table for a README; `badge` prints shields.io endpoint JSON. Exit codes: 0 clean, 1 findings at or above `--fail-on` (default `error`), 2 usage or tool error, or an input that was not read completely.
+
+The action checks the download against `checksums.txt` of the release, and its cosign signature when `cosign` is installed.
 
 ## Non-goals
 

@@ -20,16 +20,15 @@ func translateFixture(t *testing.T, fixture, target string) (*model.Bundle, *Res
 	if err != nil {
 		t.Fatal(err)
 	}
-	fs := rules.Run(&rules.Context{To: to, Bundle: b}, rules.Options{})
-	res := Apply(b, to, fs, nil)
+	res := Apply(&rules.Context{To: to, Bundle: b}, rules.Options{})
 	after := rules.Run(&rules.Context{To: to, Bundle: b}, rules.Options{})
 	return b, res, after, to
 }
 
 func TestK3sToOpenShiftRemovesAllFixable(t *testing.T) {
 	_, res, after, _ := translateFixture(t, "k3s-app", "openshift:4.19/vsphere")
-	if len(res.Changes) != 6 {
-		t.Errorf("expected 6 changes, got %d: %+v", len(res.Changes), res.Changes)
+	if len(res.Changes) != 5 {
+		t.Errorf("expected 5 changes, got %d: %+v", len(res.Changes), res.Changes)
 	}
 	for _, f := range after {
 		if f.Fixable {
@@ -37,8 +36,8 @@ func TestK3sToOpenShiftRemovesAllFixable(t *testing.T) {
 		}
 	}
 	s := rules.Summarise(after)
-	if s.Errors != 3 { // traefik CRD, hostPath, RWX: need a human
-		t.Errorf("expected 3 residual errors, got %+v", s)
+	if s.Errors != 4 { // traefik CRD, hostPath, RWX claim (class and mode): need a human
+		t.Errorf("expected 4 residual errors, got %+v", s)
 	}
 }
 
@@ -109,7 +108,7 @@ func TestLegacyIngressBackendConversion(t *testing.T) {
 
 func TestRenderKeepsUnchangedVerbatimAndHeaderComments(t *testing.T) {
 	b, res, _, _ := translateFixture(t, "k3s-app", "openshift:4.19/vsphere")
-	files, err := RenderAll(b.Objects, res.Modified, "")
+	files, err := RenderAll(b, res.Modified, "")
 	if err != nil {
 		t.Fatal(err)
 	}

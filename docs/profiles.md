@@ -3,7 +3,7 @@
 A profile describes what *your* cluster accepts. Kubeport ships generic facts for each distribution and a few well-known profiles (`kubeport targets`); a profile file lets a platform team say exactly which StorageClasses, Ingress class, CRDs and admission level exist, once, and have every pipeline check against it.
 
 ```
-kubeport profile init --extends openshift:4.19 --out prod-cluster.yaml
+kubeport profile init --extends openshift:4.19 --out prod-cluster.yaml   # starts from the facts of that target
 # edit
 kubeport check --to prod-cluster.yaml ./deploy
 ```
@@ -21,9 +21,10 @@ Every field is optional except `extends`. Omitted fields inherit from the base t
 | `psa_level` | `privileged` \| `baseline` \| `restricted` | Enforced PSA level when `admission: psa` |
 | `default_scc` | string | SCC granted to ordinary service accounts (OpenShift) |
 | `arbitrary_uid` | bool | Target assigns UIDs; fixed `runAsUser` is an error |
-| `hostpath_allowed`, `privileged_allowed` | bool | Whether hostPath volumes / privileged pods are admitted |
+| `hostpath_allowed`, `privileged_allowed` | bool | Whether hostPath volumes / privileged pods are admitted (PSA `baseline` and `restricted` refuse them whatever this says) |
 | `ingress.default_class` | string | Class used when an Ingress sets none |
 | `ingress.controller` | string | Controller name (free text) |
+| `ingress.class_annotation` | bool | The controller reads only the `kubernetes.io/ingress.class` annotation, as on GKE |
 | `ingress.routes` | bool | Route API available |
 | `ingress.annotation_prefixes` | list | Annotation prefixes the controller understands |
 | `load_balancer` | bool | `type: LoadBalancer` Services get an address |

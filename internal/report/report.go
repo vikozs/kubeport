@@ -5,11 +5,15 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"net/url"
 	"os"
+	"path/filepath"
 	"sort"
+	"strconv"
 	"strings"
 
 	"github.com/vikozs/kubeport/internal/catalog"
+	"github.com/vikozs/kubeport/internal/model"
 	"github.com/vikozs/kubeport/internal/rules"
 	"github.com/vikozs/kubeport/internal/targets"
 )
@@ -19,6 +23,7 @@ type TargetResult struct {
 	Target   *targets.Target `json:"-"`
 	TargetID string          `json:"target"`
 	Display  string          `json:"display"`
+	Objects  int             `json:"objects"`
 	Findings []rules.Finding `json:"findings"`
 	Summary  rules.Summary   `json:"summary"`
 }
@@ -65,7 +70,7 @@ func Text(w io.Writer, r Run) {
 		if i > 0 {
 			fmt.Fprintln(w)
 		}
-		head := fmt.Sprintf("kubeport %s · %d objects", r.Version, r.Objects)
+		head := fmt.Sprintf("kubeport %s · %d objects", r.Version, tr.Objects)
 		if r.From != "" {
 			head += " · " + r.From + " -> " + tr.TargetID
 		} else {
@@ -77,22 +82,60 @@ func Text(w io.Writer, r Run) {
 			continue
 		}
 		for _, f := range tr.Findings {
-			loc := f.Object
+			loc := model.Printable(f.Object)
 			if f.Path != "" {
-				loc += "  " + paint("2", f.Path)
+				loc += "  " + paint("2", model.Printable(f.Path))
 			}
 			fmt.Fprintf(w, "%s  %-32s %s\n", sevLabel(f.Severity), f.Rule, loc)
-			for _, line := range wrap(f.Message, 96) {
+			for _, line := range wrap(model.Printable(f.Message), 96) {
 				fmt.Fprintf(w, "       %s\n", line)
 			}
 			if f.Fixable {
-				fmt.Fprintf(w, "       %s\n", paint("32", "fix available: kubeport translate --to "+tr.TargetID+" --rule "+f.Rule))
+				fmt.Fprintf(w, "       %s\n", paint("32", "fix available: kubeport translate --to "+spec(tr)+" --rule "+f.Rule))
 			}
 		}
 		s := tr.Summary
 		fmt.Fprintf(w, "\n%d finding(s) (%d error, %d warn, %d info) · %d autofixable · kubeport explain <rule> for details\n",
 			len(tr.Findings), s.Errors, s.Warnings, s.Infos, s.Fixable)
 	}
+}
+
+// spec is what the user typed after --to; a profile file has no other name.
+func spec(tr TargetResult) string {
+	s := tr.TargetID
+	if t := tr.Target; t != nil && (strings.HasSuffix(t.Spec, ".yaml") || strings.HasSuffix(t.Spec, ".yml")) {
+		s = t.Spec
+	}
+	if strings.ContainsAny(s, " '\"$&;()*?") {
+		s = strconv.Quote(s)
+	}
+	return s
+}
+
+// sourceURI turns the source of an object into a relative URI of a file, which
+// is what code scanning can link to.
+func sourceURI(src string) string {
+	p := src
+	if dir, ok := strings.CutPrefix(src, "helm:"); ok {
+		p = filepath.Join(dir, "Chart.yaml")
+	} else if dir, ok := strings.CutPrefix(src, "kustomize:"); ok {
+		p = filepath.Join(dir, "kustomization.yaml")
+		if _, err := os.Stat(p); err != nil {
+			p = filepath.Join(dir, "kustomization.yml")
+		}
+	}
+	if filepath.IsAbs(p) {
+		if wd, err := os.Getwd(); err == nil {
+			if rel, err := filepath.Rel(wd, p); err == nil && !strings.HasPrefix(rel, "..") {
+				p = rel
+			}
+		}
+	}
+	u := url.URL{Path: filepath.ToSlash(filepath.Clean(p))}
+	if filepath.IsAbs(p) {
+		u.Scheme = "file"
+	}
+	return u.String()
 }
 
 func wrap(s string, width int) []string {
@@ -179,9 +222,9 @@ func SARIF(w io.Writer, r Run) error {
 		Runs    []run  `json:"runs"`
 	}
 
-	var rd []ruleDesc
+	rd := []ruleDesc{} // the schema wants lists, not null
 	seen := map[string]bool{}
-	var results []result
+	results := []result{}
 	for _, tr := range r.Results {
 		for _, f := range tr.Findings {
 			if !seen[f.Rule] {
@@ -197,16 +240,13 @@ func SARIF(w io.Writer, r Run) error {
 			case rules.Warn:
 				level = "warning"
 			}
-			uri := f.Source
-			if uri == "" {
-				uri = "bundle"
-			}
+			uri := sourceURI(f.Source)
 			loc := location{PhysicalLocation: physical{ArtifactLocation: artifact{URI: uri}, Region: region{StartLine: 1}}}
 			loc.LogicalLocations = []struct {
 				Name string `json:"name"`
 			}{{Name: f.Object}}
 			results = append(results, result{RuleID: f.Rule, Level: level, Message: msg{fmt.Sprintf("[%s] %s: %s", tr.TargetID, f.Object, f.Message)}, Locations: []location{loc},
-				Props: map[string]string{"target": tr.TargetID, "path": f.Path, "fixable": fmt.Sprint(f.Fixable)}})
+				Props: map[string]string{"target": tr.TargetID, "path": f.Path, "source": f.Source, "fixable": fmt.Sprint(f.Fixable)}})
 		}
 	}
 	sort.Slice(rd, func(i, j int) bool { return rd[i].ID < rd[j].ID })

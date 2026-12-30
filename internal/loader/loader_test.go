@@ -35,7 +35,7 @@ apiVersion: apps/v1
 kind: Deployment
 metadata: {name: d}
 `
-	objs, err := parseDocs([]byte(in), "test.yaml")
+	objs, _, err := parseDocs([]byte(in), "test.yaml")
 	if err != nil {
 		t.Fatal(err)
 	}

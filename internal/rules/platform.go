@@ -2,10 +2,12 @@ package rules
 
 import (
 	"fmt"
+	"sort"
 	"strings"
 
 	"github.com/vikozs/kubeport/internal/catalog"
 	"github.com/vikozs/kubeport/internal/model"
+	"github.com/vikozs/kubeport/internal/targets"
 )
 
 func init() {
@@ -44,7 +46,40 @@ func (r routeOnNonOpenShift) Check(c *Context, obj *model.Object) []Finding {
 	if term == "reencrypt" {
 		msg += " (re-encrypt termination needs controller-specific backend TLS annotations; review after conversion)"
 	}
+	if RouteAllowlist(obj) != "" && SourceRangeAnnotation(c.To) == "" {
+		// Without an equivalent the Ingress would be open to everyone.
+		fixable = false
+		msg += ". It admits only some client addresses, which " + c.To.Display + " cannot express in an Ingress annotation; convert it by hand and keep the restriction"
+	}
 	return []Finding{c.finding(r.ID(), Error, obj, "", msg, fixable)}
+}
+
+// RouteAllowlist returns the client addresses a Route admits, "" when it is
+// open to all.
+func RouteAllowlist(obj *model.Object) string {
+	for _, k := range []string{"haproxy.router.openshift.io/ip_allowlist", "haproxy.router.openshift.io/ip_whitelist"} {
+		if v := strings.Fields(model.Str(obj.Annotations()[k])); len(v) > 0 {
+			return strings.Join(v, ",")
+		}
+	}
+	return ""
+}
+
+// SourceRangeAnnotation is the Ingress annotation with which the target's
+// controller limits client addresses, "" when it has none.
+func SourceRangeAnnotation(t *targets.Target) string {
+	switch {
+	case RunsNginx(t):
+		return "nginx.ingress.kubernetes.io/whitelist-source-range"
+	case t.Ingress.DefaultClass == "alb":
+		return "alb.ingress.kubernetes.io/inbound-cidrs"
+	}
+	return ""
+}
+
+// RunsNginx reports whether the target's default controller is ingress-nginx.
+func RunsNginx(t *targets.Target) bool {
+	return t.Ingress.DefaultClass == "nginx" || strings.Contains(t.Ingress.Controller, "nginx")
 }
 
 // ------------------------------------------------------ Ingress annotations
@@ -111,8 +146,11 @@ func targetAccepts(c *Context, key string) bool {
 type ingressAnnotations struct{}
 
 func (ingressAnnotations) ID() string { return "net/ingress-on-openshift" }
+func (ingressAnnotations) Emits() []string {
+	return []string{"net/ingress-on-openshift", "net/foreign-ingress-annotations"}
+}
 func (r ingressAnnotations) Check(c *Context, obj *model.Object) []Finding {
-	if obj.Kind() != "Ingress" || obj.Group() != "networking.k8s.io" && obj.Group() != "extensions" {
+	if !isIngress(obj) {
 		return nil
 	}
 	rule := "net/foreign-ingress-annotations"
@@ -120,6 +158,12 @@ func (r ingressAnnotations) Check(c *Context, obj *model.Object) []Finding {
 		rule = r.ID()
 	}
 	tf := targetFamily(c)
+	class := IngressClass(obj)
+	// What `translate` can do: a Route on OpenShift, else the default class.
+	fixable := !c.To.IsOpenShift() && c.To.Ingress.DefaultClass != "" && class != c.To.Ingress.DefaultClass
+	if c.To.IsOpenShift() {
+		fixable = IngressToRouteBlocker(obj) == ""
+	}
 	var out []Finding
 	var foreign []string
 	for k := range obj.Annotations() {
@@ -130,51 +174,67 @@ func (r ingressAnnotations) Check(c *Context, obj *model.Object) []Finding {
 		foreign = append(foreign, k)
 	}
 	if len(foreign) > 0 {
-		sev := Warn
-		simple := isSimpleIngress(obj)
 		msg := fmt.Sprintf("%d annotation(s) for another Ingress controller are ignored by %s: %s", len(foreign), c.To.Display, strings.Join(sortedTrunc(foreign, 3), ", "))
 		if c.To.IsOpenShift() {
 			msg += ". The OpenShift Router serves the Ingress but drops these; behaviour such as rewrites, middlewares or rate limits is lost"
 		}
-		out = append(out, c.finding(rule, sev, obj, "metadata.annotations", msg, c.To.IsOpenShift() && simple || !c.To.IsOpenShift() && c.To.Ingress.DefaultClass != ""))
+		out = append(out, c.finding(rule, Warn, obj, "metadata.annotations", msg, fixable))
 	}
 	// ingressClassName pointing at a controller family the target does not run.
-	class := ""
-	if v, ok := obj.Get("spec.ingressClassName"); ok {
-		class = model.Str(v)
-	} else if a := obj.Annotations(); a != nil {
-		class = model.Str(a["kubernetes.io/ingress.class"])
-	}
 	if class != "" && tf != "" {
 		if fam, known := classFamilies[class]; known && fam != tf && class != c.To.Ingress.DefaultClass {
 			out = append(out, c.finding(rule, Warn, obj, "spec.ingressClassName",
-				fmt.Sprintf("ingressClassName %q targets a %s controller; %s default class is %q", class, fam, c.To.Display, c.To.Ingress.DefaultClass), c.To.Ingress.DefaultClass != ""))
+				fmt.Sprintf("ingressClassName %q targets a %s controller; %s default class is %q", class, fam, c.To.Display, c.To.Ingress.DefaultClass), fixable))
 		}
+	}
+	if v, _ := obj.Get("spec.ingressClassName"); c.To.Ingress.ClassAnnotation && classFamilies[model.Str(v)] == tf && tf != "" {
+		out = append(out, c.finding(rule, Warn, obj, "spec.ingressClassName",
+			fmt.Sprintf("the controller of %s does not read ingressClassName; set the kubernetes.io/ingress.class annotation to %q instead", c.To.Display, model.Str(v)), true))
 	}
 	return out
 }
 
+func isIngress(obj *model.Object) bool {
+	return obj.Kind() == "Ingress" && (obj.Group() == "networking.k8s.io" || obj.Group() == "extensions")
+}
+
+// IngressClass returns the class of an Ingress, from the field or the annotation.
+func IngressClass(obj *model.Object) string {
+	if v, ok := obj.Get("spec.ingressClassName"); ok {
+		return model.Str(v)
+	}
+	return model.Str(obj.Annotations()["kubernetes.io/ingress.class"])
+}
+
 func sortedTrunc(s []string, n int) []string {
+	sort.Strings(s)
 	if len(s) > n {
 		return append(s[:n], fmt.Sprintf("(+%d more)", len(s)-n))
 	}
 	return s
 }
 
-// isSimpleIngress: one rule, one host, at most one path, one backend.
-func isSimpleIngress(obj *model.Object) bool {
-	rules, ok := obj.Get("spec.rules")
-	if !ok {
-		return false
-	}
-	rl, ok := rules.([]any)
-	if !ok || len(rl) != 1 {
-		return false
+// IngressToRouteBlocker says why an Ingress does not become a Route, "" when it
+// does: one rule with at most one path, and a path that means the same in both.
+func IngressToRouteBlocker(obj *model.Object) string {
+	v, _ := obj.Get("spec.rules")
+	rl, _ := v.([]any)
+	if len(rl) != 1 {
+		return fmt.Sprintf("Ingress has %d rules; one Route per host and path is needed", len(rl))
 	}
 	rm, _ := rl[0].(map[string]any)
 	http, _ := rm["http"].(map[string]any)
 	paths, _ := http["paths"].([]any)
-	return len(paths) <= 1
+	if len(paths) > 1 {
+		return "Ingress has several paths; one Route per host and path is needed"
+	}
+	if len(paths) == 1 {
+		pm, _ := paths[0].(map[string]any)
+		if model.Str(pm["pathType"]) == "Exact" {
+			return "Ingress matches one exact path; a Route would also serve everything below it"
+		}
+	}
+	return ""
 }
 
 // ------------------------------------------------------ ingress class missing
@@ -182,17 +242,28 @@ type ingressClassMissing struct{}
 
 func (ingressClassMissing) ID() string { return "net/ingress-class-missing" }
 func (r ingressClassMissing) Check(c *Context, obj *model.Object) []Finding {
-	if obj.Kind() != "Ingress" || c.To.Ingress.DefaultClass != "" {
+	if !isIngress(obj) || c.To.Ingress.DefaultClass != "" {
 		return nil
 	}
-	if _, ok := obj.Get("spec.ingressClassName"); ok {
+	class := IngressClass(obj)
+	for _, o := range c.Bundle.Objects {
+		if o.Kind() == "IngressClass" && (o.Name() == class || class == "" && isDefault(o, "ingressclass.kubernetes.io/is-default-class")) {
+			return nil // the bundle brings its own
+		}
+	}
+	if class == "" {
+		return []Finding{c.finding(r.ID(), Error, obj, "spec.ingressClassName",
+			fmt.Sprintf("no ingressClassName and %s has no default Ingress controller; the Ingress will never get an address", c.To.Display), false)}
+	}
+	if c.To.Ingress.Controller != "" {
 		return nil
 	}
-	if a := obj.Annotations(); a != nil && a["kubernetes.io/ingress.class"] != nil {
-		return nil
-	}
-	return []Finding{c.finding(r.ID(), Error, obj, "spec.ingressClassName",
-		fmt.Sprintf("no ingressClassName and %s has no default Ingress controller; the Ingress will never get an address", c.To.Display), false)}
+	return []Finding{c.finding(r.ID(), Warn, obj, "spec.ingressClassName",
+		fmt.Sprintf("%s ships no Ingress controller, so nothing serves class %q until you install one (set ingress.default_class in a profile if the cluster has it)", c.To.Display, class), false)}
+}
+
+func isDefault(o *model.Object, annotation string) bool {
+	return model.Str(o.Annotations()[annotation]) == "true"
 }
 
 // ------------------------------------------------------------- LoadBalancer
@@ -227,7 +298,12 @@ func (r networkPolicyDefault) CheckBundle(c *Context) []Finding {
 		case "Service":
 			hasService = true
 		case "NetworkPolicy":
-			hasNP = true
+			// Only a policy with an ingress rule admits anything.
+			if v, _ := o.Get("spec.ingress"); v != nil {
+				if l, ok := v.([]any); ok && len(l) > 0 {
+					hasNP = true
+				}
+			}
 		}
 	}
 	if hasService && !hasNP {
@@ -293,6 +369,27 @@ func claims(obj *model.Object) []struct {
 	return out
 }
 
+// BundledClass returns the StorageClass the bundle itself creates under this
+// name, or its default one for "".
+func BundledClass(b *model.Bundle, name string) *model.Object {
+	for _, o := range b.Objects {
+		if o.Kind() == "StorageClass" && (o.Name() == name || name == "" && isDefault(o, "storageclass.kubernetes.io/is-default-class")) {
+			return o
+		}
+	}
+	return nil
+}
+
+// WantsRWX reports whether a claim asks for ReadWriteMany.
+func WantsRWX(claim map[string]any) bool {
+	for _, m := range toStrings(claim["accessModes"]) {
+		if m == "ReadWriteMany" {
+			return true
+		}
+	}
+	return false
+}
+
 type storageClassMissing struct{}
 
 func (storageClassMissing) ID() string { return "stor/storageclass-missing" }
@@ -300,6 +397,10 @@ func (r storageClassMissing) Check(c *Context, obj *model.Object) []Finding {
 	var out []Finding
 	for _, cl := range claims(obj) {
 		class := model.Str(cl.Spec["storageClassName"])
+		if BundledClass(c.Bundle, class) != nil {
+			continue
+		}
+		rwx := WantsRWX(cl.Spec)
 		if class == "" {
 			if len(c.To.Storage.Classes) > 0 && c.To.Storage.DefaultClass == "" {
 				out = append(out, c.finding(r.ID(), Warn, obj, cl.Path+".storageClassName",
@@ -311,13 +412,12 @@ func (r storageClassMissing) Check(c *Context, obj *model.Object) []Finding {
 			if c.To.HasStorageClass(class) {
 				continue
 			}
-			repl := c.To.Storage.Mapping[class]
-			if repl == "" {
-				repl = c.To.Storage.DefaultClass
-			}
+			repl := c.To.ReplacementClass(class, rwx)
 			msg := fmt.Sprintf("claim %q uses StorageClass %q which %s does not have", cl.Name, class, c.To.Display)
 			if repl != "" {
 				msg += fmt.Sprintf("; suggested: %s", repl)
+			} else if rwx {
+				msg += ", nor one that provides ReadWriteMany"
 			}
 			out = append(out, c.finding(r.ID(), Error, obj, cl.Path+".storageClassName", msg, repl != ""))
 			continue
@@ -325,7 +425,7 @@ func (r storageClassMissing) Check(c *Context, obj *model.Object) []Finding {
 		// Target does not enumerate classes: flag only classes that clearly belong elsewhere.
 		if owner, ok := foreignClasses[class]; ok && !strings.HasPrefix(owner, c.To.Name) && owner != c.To.Name+"/"+c.To.Profile {
 			out = append(out, c.finding(r.ID(), Warn, obj, cl.Path+".storageClassName",
-				fmt.Sprintf("claim %q uses StorageClass %q, which is specific to %s; %s ships something else (set storage.classes in a profile to get an exact answer)", cl.Name, class, owner, c.To.Display), c.To.Storage.Mapping[class] != ""))
+				fmt.Sprintf("claim %q uses StorageClass %q, which is specific to %s; %s ships something else (set storage.classes in a profile to get an exact answer)", cl.Name, class, owner, c.To.Display), c.To.ReplacementClass(class, rwx) != ""))
 		}
 	}
 	return out
@@ -337,22 +437,20 @@ func (rwxUnsupported) ID() string { return "stor/rwx-unsupported" }
 func (r rwxUnsupported) Check(c *Context, obj *model.Object) []Finding {
 	var out []Finding
 	for _, cl := range claims(obj) {
-		rwx := false
-		for _, m := range toStrings(cl.Spec["accessModes"]) {
-			if m == "ReadWriteMany" {
-				rwx = true
-			}
-		}
-		if !rwx {
+		class := model.Str(cl.Spec["storageClassName"])
+		if !WantsRWX(cl.Spec) || BundledClass(c.Bundle, class) != nil {
 			continue
 		}
-		class := model.Str(cl.Spec["storageClassName"])
 		effective := class
 		if effective == "" {
 			effective = c.To.Storage.DefaultClass
 		}
-		known := len(c.To.Storage.Classes) > 0 && (effective != "" && c.To.HasStorageClass(effective))
-		if known && !c.To.SupportsRWX(effective) || noRWX[effective] {
+		// What the target says about its own classes wins over the general table.
+		bad := noRWX[effective]
+		if effective != "" && c.To.HasStorageClass(effective) {
+			bad = true
+		}
+		if bad && !c.To.SupportsRWX(effective) {
 			hint := ""
 			if len(c.To.Storage.RWXClasses) > 0 {
 				hint = "; RWX-capable on this target: " + strings.Join(c.To.Storage.RWXClasses, ", ")
@@ -396,7 +494,7 @@ func (r latestTag) Check(c *Context, obj *model.Object) []Finding {
 	for _, ps := range obj.PodSpecs() {
 		for _, ct := range ps.Containers() {
 			img := model.Str(ct.Spec["image"])
-			if img == "" || strings.Contains(img, "@sha256:") {
+			if img == "" || strings.Contains(img, "@sha256:") || strings.Contains(img, "${") {
 				continue
 			}
 			// tag is after the last colon that follows the last slash
@@ -420,7 +518,8 @@ func (r latestTag) Check(c *Context, obj *model.Object) []Finding {
 // -------------------------------------------------------------------- APIs
 type apiRemoved struct{}
 
-func (apiRemoved) ID() string { return "api/removed" }
+func (apiRemoved) ID() string      { return "api/removed" }
+func (apiRemoved) Emits() []string { return []string{"api/removed", "api/deprecated"} }
 func (r apiRemoved) Check(c *Context, obj *model.Object) []Finding {
 	minor := c.To.KubeMinor()
 	for _, a := range catalog.APIs() {
@@ -430,8 +529,11 @@ func (r apiRemoved) Check(c *Context, obj *model.Object) []Finding {
 		if strings.HasSuffix(obj.Group(), "openshift.io") && !c.To.IsOpenShift() {
 			return nil // handled by ocp/* rules
 		}
+		_, fixable := APIRewrite(obj)
+		if !fixable && !strings.Contains(a.Replacement, " ") {
+			a.Replacement += " (its fields differ, so rewrite it by hand)"
+		}
 		if a.RemovedIn > 0 && minor >= a.RemovedIn {
-			fixable := !strings.Contains(a.Replacement, " ")
 			return []Finding{c.finding(r.ID(), Error, obj, "apiVersion",
 				fmt.Sprintf("%s %s was removed in Kubernetes 1.%d (%s runs 1.%d); use %s", obj.APIVersion(), obj.Kind(), a.RemovedIn, c.To.Display, minor, a.Replacement), fixable)}
 		}
@@ -441,7 +543,7 @@ func (r apiRemoved) Check(c *Context, obj *model.Object) []Finding {
 				when = fmt.Sprintf("removed in 1.%d", a.RemovedIn)
 			}
 			return []Finding{c.finding("api/deprecated", Warn, obj, "apiVersion",
-				fmt.Sprintf("%s %s is deprecated since Kubernetes 1.%d (%s); use %s", obj.APIVersion(), obj.Kind(), a.DeprecatedIn, when, a.Replacement), !strings.Contains(a.Replacement, " "))}
+				fmt.Sprintf("%s %s is deprecated since Kubernetes 1.%d (%s); use %s", obj.APIVersion(), obj.Kind(), a.DeprecatedIn, when, a.Replacement), fixable)}
 		}
 	}
 	return nil
@@ -550,13 +652,15 @@ func (r limitsMissing) Check(c *Context, obj *model.Object) []Finding {
 		for _, ct := range ps.Containers() {
 			res, _ := ct.Spec["resources"].(map[string]any)
 			var missing []string
-			for _, k := range []string{"requests", "limits"} {
-				m, _ := res[k].(map[string]any)
-				if m["cpu"] == nil {
-					missing = append(missing, k+".cpu")
+			req, _ := res["requests"].(map[string]any)
+			lim, _ := res["limits"].(map[string]any)
+			for _, k := range []string{"cpu", "memory"} {
+				// Kubernetes copies a limit into a missing request.
+				if req[k] == nil && lim[k] == nil {
+					missing = append(missing, "requests."+k)
 				}
-				if m["memory"] == nil {
-					missing = append(missing, k+".memory")
+				if lim[k] == nil {
+					missing = append(missing, "limits."+k)
 				}
 			}
 			if len(missing) > 0 {
