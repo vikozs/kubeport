@@ -140,7 +140,7 @@ footer a{color:var(--muted)}
 <body>
 <header>
   <div class="wrap">
-    <a class="brand" href="/" aria-label="kubeport home"><i aria-hidden="true">kp</i>kubeport<span class="ver">v0.1.0</span></a>
+    <a class="brand" href="/" aria-label="kubeport home"><i aria-hidden="true">kp</i>kubeport<span class="ver">v0.2.0</span></a>
     <nav aria-label="Sections">
       <a href="#targets">Targets</a><a href="#translate">Translate</a><a href="#rules">Rules</a><a href="#install">Install</a><a href="#ci">CI</a><a href="https://github.com/vikozs/kubeport">GitHub</a>
     </nav>
@@ -165,12 +165,12 @@ footer a{color:var(--muted)}
     </div>
     <div class="tabs" role="tablist" aria-label="Pick a target cluster">
       <button class="tab" role="tab" id="tab-0" aria-controls="pane-0" aria-selected="false" data-target="k3s:1.31"><span class="tab-flag">--to k3s:1.31</span><span class="tab-row"><span class="tab-name">k3s 1.31<small>home</small></span><span class="tab-verdict v-blocked" aria-label="1 errors, 0 warnings">1·0·3</span></span></button>
-<button class="tab is-active" role="tab" id="tab-1" aria-controls="pane-1" aria-selected="true" data-target="openshift:4.19/vsphere"><span class="tab-flag">--to openshift:4.19/vsphere</span><span class="tab-row"><span class="tab-name">OpenShift 4.19<small>vSphere</small></span><span class="tab-verdict v-blocked" aria-label="8 errors, 3 warnings">8·3·1</span></span></button>
+<button class="tab is-active" role="tab" id="tab-1" aria-controls="pane-1" aria-selected="true" data-target="openshift:4.19/vsphere"><span class="tab-flag">--to openshift:4.19/vsphere</span><span class="tab-row"><span class="tab-name">OpenShift 4.19<small>vSphere</small></span><span class="tab-verdict v-blocked" aria-label="7 errors, 2 warnings">7·2·3</span></span></button>
 <button class="tab" role="tab" id="tab-2" aria-controls="pane-2" aria-selected="false" data-target="k8s:1.32/eks"><span class="tab-flag">--to k8s:1.32/eks</span><span class="tab-row"><span class="tab-name">Kubernetes 1.32<small>Amazon EKS</small></span><span class="tab-verdict v-blocked" aria-label="4 errors, 2 warnings">4·2·3</span></span></button>
-<button class="tab" role="tab" id="tab-3" aria-controls="pane-3" aria-selected="false" data-target="k8s:1.34/talos"><span class="tab-flag">--to k8s:1.34/talos</span><span class="tab-row"><span class="tab-name">Kubernetes 1.34<small>Talos, PSA restricted</small></span><span class="tab-verdict v-blocked" aria-label="8 errors, 3 warnings">8·3·1</span></span></button>
+<button class="tab" role="tab" id="tab-3" aria-controls="pane-3" aria-selected="false" data-target="k8s:1.34/talos"><span class="tab-flag">--to k8s:1.34/talos</span><span class="tab-row"><span class="tab-name">Kubernetes 1.34<small>Talos, PSA restricted</small></span><span class="tab-verdict v-blocked" aria-label="9 errors, 4 warnings">9·4·1</span></span></button>
     </div>
-    <div class="term-legend">same six manifests · errors·warnings·info per target · every line below is real output of kubeport 0.1.0 on <a href="https://github.com/vikozs/kubeport/tree/main/fixtures/k3s-app" style="color:inherit">fixtures/k3s-app</a></div>
-    <pre class="term-out" id="pane-0" role="tabpanel" aria-labelledby="tab-0" hidden><span class="t-head">kubeport 0.1.0 · 6 objects · k3s:1.31 -&gt; k3s:1.31</span>
+    <div class="term-legend">same six manifests · errors·warnings·info per target · every line below is real output of kubeport 0.2.0 on <a href="https://github.com/vikozs/kubeport/tree/main/fixtures/k3s-app" style="color:inherit">fixtures/k3s-app</a></div>
+    <pre class="term-out" id="pane-0" role="tabpanel" aria-labelledby="tab-0" hidden><span class="t-head">kubeport 0.2.0 · 6 objects · k3s:1.31 -&gt; k3s:1.31</span>
 <span class="t-err">ERROR</span>  <span class="t-rule">stor/rwx-unsupported            </span> <span class="t-obj">StatefulSet/uploads</span>  <span class="t-path">spec.volumeClaimTemplates[0].spec.accessModes</span>
 <span class="t-msg">       claim "shared" asks for ReadWriteMany on StorageClass "local-path", which only provides</span>
 <span class="t-msg">       single-node volumes</span>
@@ -184,19 +184,16 @@ footer a{color:var(--muted)}
 <span class="t-msg">       by OpenShift restricted-v2 and PSA baseline/restricted</span>
 <span class="t-msg"></span>
 <span class="t-sum">4 finding(s) (1 error, 0 warn, 3 info) · 0 autofixable</span></pre>
-<pre class="term-out" id="pane-1" role="tabpanel" aria-labelledby="tab-1"><span class="t-head">kubeport 0.1.0 · 6 objects · k3s:1.31 -&gt; openshift:4.19/vsphere</span>
+<pre class="term-out" id="pane-1" role="tabpanel" aria-labelledby="tab-1"><span class="t-head">kubeport 0.2.0 · 6 objects · k3s:1.31 -&gt; openshift:4.19/vsphere</span>
 <span class="t-err">ERROR</span>  <span class="t-rule">k3s/traefik-crd                 </span> <span class="t-obj">Middleware/strip</span>  <span class="t-path">apiVersion</span>
 <span class="t-msg">       Middleware is a Traefik custom resource; OpenShift 4.19 (vSphere, thin-csi) does not run</span>
 <span class="t-msg">       Traefik. Use an Ingress (or Route on OpenShift) or install Traefik on the target</span>
-<span class="t-err">ERROR</span>  <span class="t-rule">sec/allow-privilege-escalation  </span> <span class="t-obj">Deployment/api</span>  <span class="t-path">spec.template.spec.containers[0].securityContext.allowPrivilegeEscalation</span>
-<span class="t-msg">       container "api" must set allowPrivilegeEscalation: false</span>
-<span class="t-fix">       fix available: kubeport translate --to openshift:4.19/vsphere --rule sec/allow-privilege-escalation</span>
-<span class="t-err">ERROR</span>  <span class="t-rule">sec/capabilities                </span> <span class="t-obj">Deployment/api</span>  <span class="t-path">spec.template.spec.containers[0].securityContext.capabilities.drop</span>
-<span class="t-msg">       container "api" does not drop ALL capabilities</span>
-<span class="t-fix">       fix available: kubeport translate --to openshift:4.19/vsphere --rule sec/capabilities</span>
 <span class="t-err">ERROR</span>  <span class="t-rule">sec/fixed-uid                   </span> <span class="t-obj">Deployment/api</span>  <span class="t-path">spec.template.spec.securityContext.runAsUser</span>
 <span class="t-msg">       pod pins runAsUser=1000; restricted-v2 assigns UIDs from the project range and rejects fixed</span>
 <span class="t-msg">       UIDs outside it</span>
+<span class="t-fix">       fix available: kubeport translate --to openshift:4.19/vsphere --rule sec/fixed-uid</span>
+<span class="t-err">ERROR</span>  <span class="t-rule">sec/fixed-uid                   </span> <span class="t-obj">Deployment/api</span>  <span class="t-path">spec.template.spec.securityContext.fsGroup</span>
+<span class="t-msg">       pod pins fsGroup=1000; restricted-v2 rejects an fsGroup outside the project range</span>
 <span class="t-fix">       fix available: kubeport translate --to openshift:4.19/vsphere --rule sec/fixed-uid</span>
 <span class="t-err">ERROR</span>  <span class="t-rule">sec/hostpath                    </span> <span class="t-obj">Deployment/api</span>  <span class="t-path">spec.template.spec.volumes[1].hostPath</span>
 <span class="t-msg">       volume "docker" mounts host path /var/run/docker.sock; refused by SCC restricted-v2</span>
@@ -209,27 +206,31 @@ footer a{color:var(--muted)}
 <span class="t-fix">       fix available: kubeport translate --to openshift:4.19/vsphere --rule stor/storageclass-missing</span>
 <span class="t-err">ERROR</span>  <span class="t-rule">stor/storageclass-missing       </span> <span class="t-obj">StatefulSet/uploads</span>  <span class="t-path">spec.volumeClaimTemplates[0].spec.storageClassName</span>
 <span class="t-msg">       claim "shared" uses StorageClass "local-path" which OpenShift 4.19 (vSphere, thin-csi) does not</span>
-<span class="t-msg">       have; suggested: thin-csi</span>
-<span class="t-fix">       fix available: kubeport translate --to openshift:4.19/vsphere --rule stor/storageclass-missing</span>
+<span class="t-msg">       have, nor one that provides ReadWriteMany</span>
 <span class="t-warn">WARN </span>  <span class="t-rule">net/ingress-on-openshift        </span> <span class="t-obj">Ingress/api</span>  <span class="t-path">metadata.annotations</span>
 <span class="t-msg">       2 annotation(s) for another Ingress controller are ignored by OpenShift 4.19 (vSphere,</span>
-<span class="t-msg">       thin-csi): traefik.ingress.kubernetes.io/router.middlewares,</span>
-<span class="t-msg">       traefik.ingress.kubernetes.io/router.entrypoints. The OpenShift Router serves the Ingress but</span>
+<span class="t-msg">       thin-csi): traefik.ingress.kubernetes.io/router.entrypoints,</span>
+<span class="t-msg">       traefik.ingress.kubernetes.io/router.middlewares. The OpenShift Router serves the Ingress but</span>
 <span class="t-msg">       drops these; behaviour such as rewrites, middlewares or rate limits is lost</span>
 <span class="t-fix">       fix available: kubeport translate --to openshift:4.19/vsphere --rule net/ingress-on-openshift</span>
 <span class="t-warn">WARN </span>  <span class="t-rule">net/ingress-on-openshift        </span> <span class="t-obj">Ingress/api</span>  <span class="t-path">spec.ingressClassName</span>
 <span class="t-msg">       ingressClassName "traefik" targets a traefik controller; OpenShift 4.19 (vSphere, thin-csi)</span>
 <span class="t-msg">       default class is "openshift-default"</span>
 <span class="t-fix">       fix available: kubeport translate --to openshift:4.19/vsphere --rule net/ingress-on-openshift</span>
-<span class="t-warn">WARN </span>  <span class="t-rule">sec/fixed-uid                   </span> <span class="t-obj">Deployment/api</span>  <span class="t-path">spec.template.spec.securityContext.fsGroup</span>
-<span class="t-msg">       pod pins fsGroup=1000; restricted-v2 requires fsGroup in the project range</span>
-<span class="t-fix">       fix available: kubeport translate --to openshift:4.19/vsphere --rule sec/fixed-uid</span>
 <span class="t-info">INFO </span>  <span class="t-rule">img/latest-tag                  </span> <span class="t-obj">Deployment/api</span>  <span class="t-path">spec.template.spec.containers[0].image</span>
 <span class="t-msg">       container "api" image "ghcr.io/acme/api:latest" has no pinned tag; different clusters will pull</span>
 <span class="t-msg">       different images</span>
+<span class="t-info">INFO </span>  <span class="t-rule">sec/allow-privilege-escalation  </span> <span class="t-obj">Deployment/api</span>  <span class="t-path">spec.template.spec.containers[0].securityContext.allowPrivilegeEscalation</span>
+<span class="t-msg">       container "api" does not set allowPrivilegeEscalation: false; restricted-v2 does it at</span>
+<span class="t-msg">       admission, PSA restricted requires it in the manifest</span>
+<span class="t-fix">       fix available: kubeport translate --to openshift:4.19/vsphere --rule sec/allow-privilege-escalation</span>
+<span class="t-info">INFO </span>  <span class="t-rule">sec/capabilities                </span> <span class="t-obj">Deployment/api</span>  <span class="t-path">spec.template.spec.containers[0].securityContext.capabilities.drop</span>
+<span class="t-msg">       container "api" does not drop ALL capabilities; restricted-v2 does it at admission, PSA</span>
+<span class="t-msg">       restricted requires it in the manifest</span>
+<span class="t-fix">       fix available: kubeport translate --to openshift:4.19/vsphere --rule sec/capabilities</span>
 <span class="t-msg"></span>
-<span class="t-sum">12 finding(s) (8 error, 3 warn, 1 info) · 8 autofixable</span></pre>
-<pre class="term-out" id="pane-2" role="tabpanel" aria-labelledby="tab-2" hidden><span class="t-head">kubeport 0.1.0 · 6 objects · k3s:1.31 -&gt; k8s:1.32/eks</span>
+<span class="t-sum">12 finding(s) (7 error, 2 warn, 3 info) · 7 autofixable</span></pre>
+<pre class="term-out" id="pane-2" role="tabpanel" aria-labelledby="tab-2" hidden><span class="t-head">kubeport 0.2.0 · 6 objects · k3s:1.31 -&gt; k8s:1.32/eks</span>
 <span class="t-err">ERROR</span>  <span class="t-rule">k3s/traefik-crd                 </span> <span class="t-obj">Middleware/strip</span>  <span class="t-path">apiVersion</span>
 <span class="t-msg">       Middleware is a Traefik custom resource; Kubernetes 1.32 (Amazon EKS) does not run Traefik. Use</span>
 <span class="t-msg">       an Ingress (or Route on OpenShift) or install Traefik on the target</span>
@@ -242,12 +243,12 @@ footer a{color:var(--muted)}
 <span class="t-fix">       fix available: kubeport translate --to k8s:1.32/eks --rule stor/storageclass-missing</span>
 <span class="t-err">ERROR</span>  <span class="t-rule">stor/storageclass-missing       </span> <span class="t-obj">StatefulSet/uploads</span>  <span class="t-path">spec.volumeClaimTemplates[0].spec.storageClassName</span>
 <span class="t-msg">       claim "shared" uses StorageClass "local-path" which Kubernetes 1.32 (Amazon EKS) does not have;</span>
-<span class="t-msg">       suggested: gp3</span>
+<span class="t-msg">       suggested: efs-sc</span>
 <span class="t-fix">       fix available: kubeport translate --to k8s:1.32/eks --rule stor/storageclass-missing</span>
 <span class="t-warn">WARN </span>  <span class="t-rule">net/foreign-ingress-annotations </span> <span class="t-obj">Ingress/api</span>  <span class="t-path">metadata.annotations</span>
 <span class="t-msg">       2 annotation(s) for another Ingress controller are ignored by Kubernetes 1.32 (Amazon EKS):</span>
-<span class="t-msg">       traefik.ingress.kubernetes.io/router.middlewares,</span>
-<span class="t-msg">       traefik.ingress.kubernetes.io/router.entrypoints</span>
+<span class="t-msg">       traefik.ingress.kubernetes.io/router.entrypoints,</span>
+<span class="t-msg">       traefik.ingress.kubernetes.io/router.middlewares</span>
 <span class="t-fix">       fix available: kubeport translate --to k8s:1.32/eks --rule net/foreign-ingress-annotations</span>
 <span class="t-warn">WARN </span>  <span class="t-rule">net/foreign-ingress-annotations </span> <span class="t-obj">Ingress/api</span>  <span class="t-path">spec.ingressClassName</span>
 <span class="t-msg">       ingressClassName "traefik" targets a traefik controller; Kubernetes 1.32 (Amazon EKS) default</span>
@@ -263,7 +264,7 @@ footer a{color:var(--muted)}
 <span class="t-msg">       by OpenShift restricted-v2 and PSA baseline/restricted</span>
 <span class="t-msg"></span>
 <span class="t-sum">9 finding(s) (4 error, 2 warn, 3 info) · 4 autofixable</span></pre>
-<pre class="term-out" id="pane-3" role="tabpanel" aria-labelledby="tab-3" hidden><span class="t-head">kubeport 0.1.0 · 6 objects · k3s:1.31 -&gt; k8s:1.34/talos</span>
+<pre class="term-out" id="pane-3" role="tabpanel" aria-labelledby="tab-3" hidden><span class="t-head">kubeport 0.2.0 · 6 objects · k3s:1.31 -&gt; k8s:1.34/talos</span>
 <span class="t-err">ERROR</span>  <span class="t-rule">k3s/traefik-crd                 </span> <span class="t-obj">Middleware/strip</span>  <span class="t-path">apiVersion</span>
 <span class="t-msg">       Middleware is a Traefik custom resource; Kubernetes 1.34 (Talos Linux, PSA restricted) does not</span>
 <span class="t-msg">       run Traefik. Use an Ingress (or Route on OpenShift) or install Traefik on the target</span>
@@ -279,6 +280,9 @@ footer a{color:var(--muted)}
 <span class="t-fix">       fix available: kubeport translate --to k8s:1.34/talos --rule sec/capabilities</span>
 <span class="t-err">ERROR</span>  <span class="t-rule">sec/hostpath                    </span> <span class="t-obj">Deployment/api</span>  <span class="t-path">spec.template.spec.volumes[1].hostPath</span>
 <span class="t-msg">       volume "docker" mounts host path /var/run/docker.sock; refused by PSA restricted</span>
+<span class="t-err">ERROR</span>  <span class="t-rule">sec/run-as-root                 </span> <span class="t-obj">Deployment/api</span>  <span class="t-path">spec.template.spec.containers[0].securityContext</span>
+<span class="t-msg">       container "api" must set runAsNonRoot: true for PSA restricted</span>
+<span class="t-fix">       fix available: kubeport translate --to k8s:1.34/talos --rule sec/run-as-root</span>
 <span class="t-err">ERROR</span>  <span class="t-rule">sec/seccomp-profile             </span> <span class="t-obj">Deployment/api</span>  <span class="t-path">spec.template.spec.securityContext.seccompProfile</span>
 <span class="t-msg">       container "api" has no seccompProfile; PSA restricted requires RuntimeDefault or Localhost</span>
 <span class="t-fix">       fix available: kubeport translate --to k8s:1.34/talos --rule sec/seccomp-profile</span>
@@ -290,8 +294,12 @@ footer a{color:var(--muted)}
 <span class="t-msg">       single-node volumes</span>
 <span class="t-warn">WARN </span>  <span class="t-rule">net/foreign-ingress-annotations </span> <span class="t-obj">Ingress/api</span>  <span class="t-path">metadata.annotations</span>
 <span class="t-msg">       2 annotation(s) for another Ingress controller are ignored by Kubernetes 1.34 (Talos Linux, PSA</span>
-<span class="t-msg">       restricted): traefik.ingress.kubernetes.io/router.middlewares,</span>
-<span class="t-msg">       traefik.ingress.kubernetes.io/router.entrypoints</span>
+<span class="t-msg">       restricted): traefik.ingress.kubernetes.io/router.entrypoints,</span>
+<span class="t-msg">       traefik.ingress.kubernetes.io/router.middlewares</span>
+<span class="t-warn">WARN </span>  <span class="t-rule">net/ingress-class-missing       </span> <span class="t-obj">Ingress/api</span>  <span class="t-path">spec.ingressClassName</span>
+<span class="t-msg">       Kubernetes 1.34 (Talos Linux, PSA restricted) ships no Ingress controller, so nothing serves</span>
+<span class="t-msg">       class "traefik" until you install one (set ingress.default_class in a profile if the cluster has</span>
+<span class="t-msg">       it)</span>
 <span class="t-warn">WARN </span>  <span class="t-rule">stor/storageclass-missing       </span> <span class="t-obj">PersistentVolumeClaim/api-data</span>  <span class="t-path">spec.storageClassName</span>
 <span class="t-msg">       claim "api-data" uses StorageClass "local-path", which is specific to k3s; Kubernetes 1.34</span>
 <span class="t-msg">       (Talos Linux, PSA restricted) ships something else (set storage.classes in a profile to get an</span>
@@ -304,7 +312,7 @@ footer a{color:var(--muted)}
 <span class="t-msg">       container "api" image "ghcr.io/acme/api:latest" has no pinned tag; different clusters will pull</span>
 <span class="t-msg">       different images</span>
 <span class="t-msg"></span>
-<span class="t-sum">12 finding(s) (8 error, 3 warn, 1 info) · 4 autofixable</span></pre>
+<span class="t-sum">14 finding(s) (9 error, 4 warn, 1 info) · 5 autofixable</span></pre>
   </div>
   <p class="caption">Severity is decided per target. A fixed <code>runAsUser</code> is fine on k3s, a warning nowhere, and fatal on OpenShift's <code>restricted-v2</code>. <code>local-path</code> exists only on k3s. A Traefik <code>Middleware</code> needs Traefik. kubeport knows which cluster has what.</p>
 </div>
@@ -340,13 +348,12 @@ footer a{color:var(--muted)}
     <p class="lead">Rewrites are applied only when they preserve behaviour: Route to Ingress and back, StorageClass mapping, fixed UID removal, restricted-profile hardening, removed API versions, OpenShift Templates into plain objects, DeploymentConfig into Deployment. Everything else becomes a note for a human. Unchanged objects are written back byte for byte, comments included.</p>
     <div class="term">
       <div class="term-bar"><div class="term-cmd"><span class="prompt">$ </span><b>kubeport translate --to openshift:4.19/vsphere ./deploy</b></div></div>
-      <pre class="term-out" style="max-height:none"><span class="t-head">kubeport 0.1.0 · translate -&gt; openshift:4.19/vsphere</span>
+      <pre class="term-out" style="max-height:none"><span class="t-head">kubeport 0.2.0 · translate -&gt; openshift:4.19/vsphere</span>
+<span class="t-obj">Deployment/api                </span> <span class="t-rule">sec/fixed-uid                 </span> <span class="t-msg">removed pod.runAsUser, pod.fsGroup; kept runAsNonRoot=true (OpenShift assigns the UID). Make sure the image's writable paths are group-writable by GID 0.</span>
 <span class="t-obj">Deployment/api                </span> <span class="t-rule">sec/allow-privilege-escalation</span> <span class="t-msg">set allowPrivilegeEscalation=false on api</span>
 <span class="t-obj">Deployment/api                </span> <span class="t-rule">sec/capabilities              </span> <span class="t-msg">added capabilities.drop [ALL] to api</span>
-<span class="t-obj">Deployment/api                </span> <span class="t-rule">sec/fixed-uid                 </span> <span class="t-msg">removed pod.runAsUser, pod.fsGroup; kept runAsNonRoot=true (OpenShift assigns the UID). Make sure the image's writable paths are group-writable by GID 0.</span>
 <span class="t-obj">PersistentVolumeClaim/api-data</span> <span class="t-rule">stor/storageclass-missing     </span> <span class="t-msg">spec: storageClassName local-path -&gt; thin-csi</span>
 <span class="t-obj">Ingress/api                   </span> <span class="t-rule">net/ingress-on-openshift      </span> <span class="t-msg">converted Ingress to route.openshift.io/v1 Route Route/api</span>
-<span class="t-obj">StatefulSet/uploads           </span> <span class="t-rule">stor/storageclass-missing     </span> <span class="t-msg">volumeClaimTemplates[0]: storageClassName local-path -&gt; thin-csi</span>
 
 <span class="t-head">  manual follow-up:</span>
 <span class="t-note">  - Ingress/api [net/ingress-on-openshift]: Route uses the router's default certificate; to keep the certificate from Secret "api-tls", paste it into spec.tls.certificate/key or use cert-manager's openshift-routes integration</span>
@@ -398,7 +405,7 @@ footer a{color:var(--muted)}
 <span class="d-add">+    name: api</span>
 <span class="d-add">+    kind: Service</span>
 <span class="d-add">+  port:</span>
-<span class="d-add">+    targetPort: 80</span>
+<span class="d-add">+    targetPort: http</span>
    tls:
 <span class="d-del">-    - hosts: [api.example.com]</span>
 <span class="d-del">-      secretName: api-tls</span>
@@ -426,14 +433,14 @@ footer a{color:var(--muted)}
 
 <section id="rules">
   <div class="wrap">
-    <h2>29 rules, each one about a difference between clusters.</h2>
+    <h2>28 rules, each one about a difference between clusters.</h2>
     <p class="lead">If a check would fire the same way on every target, it belongs in kube-score, not here. Each rule links to the upstream documentation and says which field to change. <code>kubeport explain sec/fixed-uid</code> gives the long version. Rules marked <span class="fixmark">fix</span> have a safe rewrite.</p>
     <div class="rules">
-      <div class="rule-group"><h3>Security context and admission</h3><ul><li><code>sec/allow-privilege-escalation</code><span class="fixmark" title="autofix available">fix</span><span>allowPrivilegeEscalation not set to false</span></li><li><code>sec/capabilities</code><span class="fixmark" title="autofix available">fix</span><span>Capabilities not dropped or dangerous capabilities added</span></li><li><code>sec/fixed-uid</code><span class="fixmark" title="autofix available">fix</span><span>Hard-coded runAsUser on an arbitrary-UID target</span></li><li><code>sec/host-namespaces</code><span>Host network, PID or IPC namespace</span></li><li><code>sec/hostpath</code><span>hostPath volume</span></li><li><code>sec/privileged</code><span>Privileged container</span></li><li><code>sec/psp-usage</code><span>PodSecurityPolicy object</span></li><li><code>sec/run-as-root</code><span class="fixmark" title="autofix available">fix</span><span>Container may run as root</span></li><li><code>sec/scc-annotation</code><span>OpenShift SCC reference on a non-OpenShift target</span></li><li><code>sec/seccomp-profile</code><span class="fixmark" title="autofix available">fix</span><span>No seccomp profile</span></li></ul></div>
-<div class="rule-group"><h3>Networking</h3><ul><li><code>net/foreign-ingress-annotations</code><span class="fixmark" title="autofix available">fix</span><span>Ingress annotations for a controller the target does not run</span></li><li><code>net/ingress-class-missing</code><span>Ingress without ingressClassName on a target with no default class</span></li><li><code>net/ingress-on-openshift</code><span class="fixmark" title="autofix available">fix</span><span>Ingress that the OpenShift Router cannot honour</span></li><li><code>net/network-policy-default</code><span>No NetworkPolicy on a default-deny target</span></li><li><code>net/route-on-non-openshift</code><span class="fixmark" title="autofix available">fix</span><span>OpenShift Route on a target without the Route API</span></li><li><code>net/servicelb-assumption</code><span>Service type LoadBalancer on a target with no LoadBalancer implementation</span></li></ul></div>
+      <div class="rule-group"><h3>Security context and admission</h3><ul><li><code>sec/allow-privilege-escalation</code><span class="fixmark" title="autofix available">fix</span><span>allowPrivilegeEscalation not set to false</span></li><li><code>sec/capabilities</code><span class="fixmark" title="autofix available">fix</span><span>Capabilities not dropped or dangerous capabilities added</span></li><li><code>sec/fixed-uid</code><span class="fixmark" title="autofix available">fix</span><span>Hard-coded runAsUser on an arbitrary-UID target</span></li><li><code>sec/host-namespaces</code><span>Host network, PID or IPC namespace</span></li><li><code>sec/hostpath</code><span>hostPath volume</span></li><li><code>sec/privileged</code><span>Privileged container</span></li><li><code>sec/psp-usage</code><span>PodSecurityPolicy object</span></li><li><code>sec/run-as-root</code><span class="fixmark" title="autofix available">fix</span><span>Container may run as root</span></li><li><code>sec/scc-annotation</code><span>OpenShift SCC reference on a non-OpenShift target</span></li><li><code>sec/seccomp-profile</code><span class="fixmark" title="autofix available">fix</span><span>No seccomp profile, or Unconfined</span></li></ul></div>
+<div class="rule-group"><h3>Networking</h3><ul><li><code>net/foreign-ingress-annotations</code><span class="fixmark" title="autofix available">fix</span><span>Ingress annotations for a controller the target does not run</span></li><li><code>net/ingress-class-missing</code><span>Ingress whose class nothing on the target serves</span></li><li><code>net/ingress-on-openshift</code><span class="fixmark" title="autofix available">fix</span><span>Ingress that the OpenShift Router cannot honour</span></li><li><code>net/network-policy-default</code><span>No NetworkPolicy on a default-deny target</span></li><li><code>net/route-on-non-openshift</code><span class="fixmark" title="autofix available">fix</span><span>OpenShift Route on a target without the Route API</span></li><li><code>net/servicelb-assumption</code><span>Service type LoadBalancer on a target with no LoadBalancer implementation</span></li></ul></div>
 <div class="rule-group"><h3>Storage</h3><ul><li><code>stor/rwx-unsupported</code><span>ReadWriteMany on a class that cannot provide it</span></li><li><code>stor/storageclass-missing</code><span class="fixmark" title="autofix available">fix</span><span>StorageClass not available on the target</span></li></ul></div>
 <div class="rule-group"><h3>Images</h3><ul><li><code>img/imagestream-on-non-openshift</code><span>ImageStream reference outside OpenShift</span></li><li><code>img/latest-tag</code><span>Image uses :latest or no tag</span></li></ul></div>
-<div class="rule-group"><h3>API versions</h3><ul><li><code>api/crd-missing</code><span>Custom resource whose API group is not known on the target</span></li><li><code>api/deprecated</code><span>API version deprecated on the target's Kubernetes release</span></li><li><code>api/removed</code><span class="fixmark" title="autofix available">fix</span><span>API version removed on the target's Kubernetes release</span></li></ul></div>
+<div class="rule-group"><h3>API versions</h3><ul><li><code>api/crd-missing</code><span>Custom resource whose API group is not known on the target</span></li><li><code>api/deprecated</code><span class="fixmark" title="autofix available">fix</span><span>API version deprecated on the target's Kubernetes release</span></li><li><code>api/removed</code><span class="fixmark" title="autofix available">fix</span><span>API version removed on the target's Kubernetes release</span></li></ul></div>
 <div class="rule-group"><h3>OpenShift objects</h3><ul><li><code>ocp/deploymentconfig</code><span class="fixmark" title="autofix available">fix</span><span>DeploymentConfig</span></li><li><code>ocp/service-ca</code><span>OpenShift service-ca annotation</span></li><li><code>ocp/template-object</code><span class="fixmark" title="autofix available">fix</span><span>OpenShift Template outside OpenShift</span></li></ul></div>
 <div class="rule-group"><h3>k3s add-ons</h3><ul><li><code>k3s/traefik-crd</code><span>Traefik custom resource outside k3s</span></li></ul></div>
 <div class="rule-group"><h3>Resources</h3><ul><li><code>res/limits-missing</code><span>Container without resource requests or limits</span></li></ul></div>
