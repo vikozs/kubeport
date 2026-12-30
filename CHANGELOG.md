@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [0.2.0] - 2026-12-30
+
 **A green check of an earlier version may have missed files or objects. Run it again.**
 
 ### Fixed: checks that said too little
