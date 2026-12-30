@@ -5,7 +5,7 @@
 ```
 $ kubeport check --from k3s:1.31 --to openshift:4.19/vsphere ./deploy
 
-kubeport 0.1.0 · 5 objects · k3s:1.31 -> openshift:4.19/vsphere
+kubeport 0.2.0 · 5 objects · k3s:1.31 -> openshift:4.19/vsphere
 ERROR  sec/fixed-uid                    Deployment/api  spec.template.spec.securityContext.runAsUser
        pod pins runAsUser=1000; restricted-v2 assigns UIDs from the project range and rejects fixed
        UIDs outside it
