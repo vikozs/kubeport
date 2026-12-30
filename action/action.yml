@@ -28,9 +28,9 @@ inputs:
     required: false
     default: ""
   version:
-    description: kubeport version to install (a tag like v0.1.0, or latest)
+    description: kubeport version to install (a tag like v0.1.0, or latest). Default is the tag of the action when that is a full version, else latest.
     required: false
-    default: latest
+    default: ""
   sarif:
     description: Also write a SARIF file to this path (upload it with github/codeql-action/upload-sarif)
     required: false
@@ -42,29 +42,65 @@ outputs:
 runs:
   using: composite
   steps:
+    # Inputs reach the scripts as environment variables, never as script text:
+    # a workflow may fill them from a pull request.
     - name: install kubeport
       shell: bash
+      env:
+        VERSION: ${{ inputs.version }}
+        ACTION_REF: ${{ github.action_ref }}
       run: |
         set -euo pipefail
-        v="${{ inputs.version }}"
-        if [ "$v" = "latest" ]; then
+        repo=https://github.com/vikozs/kubeport
+        v=$VERSION
+        if [ -z "$v" ]; then
+          v=latest
+          [[ $ACTION_REF =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] && v=$ACTION_REF
+        fi
+        if [ "$v" = latest ]; then
           v=$(curl -fsSL https://api.github.com/repos/vikozs/kubeport/releases/latest | sed -n 's/.*"tag_name": *"\(v[^"]*\)".*/\1/p')
         fi
+        [[ $v =~ ^v[0-9][0-9A-Za-z.+-]*$ ]] || { echo "::error::kubeport: not a version tag"; exit 1; }
         os=$(uname -s | tr '[:upper:]' '[:lower:]'); arch=$(uname -m); case "$arch" in x86_64) arch=amd64;; aarch64|arm64) arch=arm64;; esac
-        curl -fsSL "https://github.com/vikozs/kubeport/releases/download/${v}/kubeport_${os}_${arch}.tar.gz" | tar -xz -C /tmp kubeport
-        sudo install -m 0755 /tmp/kubeport /usr/local/bin/kubeport
-        kubeport version
+        file=kubeport_${os}_${arch}.tar.gz
+        dir=$(mktemp -d "$RUNNER_TEMP/kubeport.XXXXXX")
+        cd "$dir"
+        for f in "$file" checksums.txt; do
+          curl -fsSL -o "$f" "$repo/releases/download/$v/$f"
+        done
+        if command -v cosign >/dev/null; then
+          for f in checksums.txt.pem checksums.txt.sig; do
+            curl -fsSL -o "$f" "$repo/releases/download/$v/$f"
+          done
+          cosign verify-blob --certificate checksums.txt.pem --signature checksums.txt.sig \
+            --certificate-identity "$repo/.github/workflows/release.yml@refs/tags/$v" \
+            --certificate-oidc-issuer https://token.actions.githubusercontent.com checksums.txt
+        fi
+        want=$(awk -v f="$file" '$2 == f || $2 == "*" f {print $1}' checksums.txt)
+        if command -v sha256sum >/dev/null; then have=$(sha256sum "$file"); else have=$(shasum -a 256 "$file"); fi
+        if [ -z "$want" ] || [ "$want" != "${have%% *}" ]; then
+          echo "::error::kubeport: $file does not match checksums.txt of $v"; exit 1
+        fi
+        tar -xzf "$file" kubeport
+        echo "$dir" >> "$GITHUB_PATH"
+        ./kubeport version
     - name: run kubeport
       id: run
       shell: bash
+      env:
+        INPUT_PATH: ${{ inputs.path }}
+        INPUT_TO: ${{ inputs.to }}
+        INPUT_FROM: ${{ inputs.from }}
+        INPUT_PROFILE: ${{ inputs.profile }}
+        INPUT_FAIL_ON: ${{ inputs.fail-on }}
+        INPUT_VALUES: ${{ inputs.values }}
+        INPUT_SARIF: ${{ inputs.sarif }}
       run: |
-        set -uo pipefail
-        target="${{ inputs.to }}"
-        [ -n "${{ inputs.profile }}" ] && target="${{ inputs.profile }}"
-        args=(--to "$target" --fail-on "${{ inputs.fail-on }}")
-        [ -n "${{ inputs.from }}" ] && args+=(--from "${{ inputs.from }}")
-        IFS=, read -ra vals <<< "${{ inputs.values }}"
-        for f in "${vals[@]}"; do [ -n "$f" ] && args+=(-f "$f"); done
-        kubeport check "${args[@]}" --format sarif --fail-on none "${{ inputs.path }}" > "${{ inputs.sarif }}"
-        echo "sarif=${{ inputs.sarif }}" >> "$GITHUB_OUTPUT"
-        kubeport check "${args[@]}" "${{ inputs.path }}"
+        set +e -u -o pipefail # the findings are shown also when the first run fails
+        args=(--to "${INPUT_PROFILE:-$INPUT_TO}")
+        if [ -n "$INPUT_FROM" ]; then args+=(--from "$INPUT_FROM"); fi
+        if [ -n "$INPUT_VALUES" ]; then args+=(-f "$INPUT_VALUES"); fi # kubeport splits at commas
+        case "$INPUT_SARIF" in *$'\n'*) echo "::error::kubeport: line break in the sarif input"; exit 2;; esac
+        kubeport check "${args[@]}" --format sarif --fail-on none -- "$INPUT_PATH" > "$INPUT_SARIF"
+        echo "sarif=$INPUT_SARIF" >> "$GITHUB_OUTPUT"
+        kubeport check "${args[@]}" --fail-on "$INPUT_FAIL_ON" -- "$INPUT_PATH"

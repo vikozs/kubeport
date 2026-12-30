@@ -7,22 +7,27 @@ on:
   workflow_dispatch:
 permissions:
   contents: read
-  issues: write
 jobs:
   check:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
       - name: latest upstream Kubernetes minor
         id: k8s
         run: |
+          set -o pipefail
           latest=$(curl -fsSL https://dl.k8s.io/release/stable.txt | sed -E 's/^v([0-9]+\.[0-9]+).*/\1/')
+          [[ $latest =~ ^[0-9]+\.[0-9]+$ ]] || { echo "unexpected answer from dl.k8s.io"; exit 1; }
           echo "latest=$latest" >> "$GITHUB_OUTPUT"
       - name: compare with shipped targets
+        env:
+          LATEST: ${{ steps.k8s.outputs.latest }}
         run: |
           shipped=$(ls internal/targets/data/k8s/*.yaml | sed -E 's|.*/([0-9.]+)\.yaml|\1|' | sort -V | tail -1)
-          echo "shipped k8s $shipped, upstream stable ${{ steps.k8s.outputs.latest }}"
-          if [ "$(printf '%s\n%s\n' "$shipped" "${{ steps.k8s.outputs.latest }}" | sort -V | tail -1)" != "$shipped" ]; then
-            echo "::warning::Kubernetes ${{ steps.k8s.outputs.latest }} is out; add internal/targets/data/k8s/${{ steps.k8s.outputs.latest }}.yaml"
+          echo "shipped k8s $shipped, upstream stable $LATEST"
+          if [ "$(printf '%s\n%s\n' "$shipped" "$LATEST" | sort -V | tail -1)" != "$shipped" ]; then
+            echo "::warning::Kubernetes $LATEST is out; add internal/targets/data/k8s/$LATEST.yaml"
             exit 1
           fi

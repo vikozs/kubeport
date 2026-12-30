@@ -252,19 +252,20 @@ helm template shop ./chart | kubeport check --to k3s:1.31 -</pre></div>
     <div class="two">
       <div>
         <h2>In CI, before it reaches the cluster.</h2>
-        <p class="lead">Exit 1 on errors (configurable), SARIF for GitHub code scanning, a Markdown compatibility matrix for your README, and a shields.io badge endpoint. Also a pre-commit hook and a Tekton task.</p>
+        <p class="lead">Exit 1 on errors (configurable), SARIF for GitHub code scanning, a Markdown compatibility matrix for your README, and a shields.io badge endpoint. Also a pre-commit hook.</p>
         <h3 id="profile">Your cluster as a target</h3>
         <p class="lead">Platform teams write a profile once: the StorageClasses, Ingress class, installed CRDs and admission level of the real cluster. Application teams point their pipelines at it. <code>kubeport profile init</code> writes the starter file; <a href="https://github.com/vikozs/kubeport/blob/main/docs/profiles.md">schema</a>.</p>
       </div>
       <div>
 <pre class="code"><span class="c"># .github/workflows/portability.yml</span>
-<span class="k">- uses:</span> vikozs/kubeport/action@v1
+<span class="k">- uses:</span> vikozs/kubeport/action@main
   <span class="k">with:</span>
     <span class="k">path:</span> ./chart
     <span class="k">from:</span> k3s:1.31
     <span class="k">to:</span> openshift:4.19/vsphere,k8s:1.32/eks
     <span class="k">fail-on:</span> error
 <span class="k">- uses:</span> github/codeql-action/upload-sarif@v3
+  <span class="k">if:</span> success() || failure()
   <span class="k">with:</span>
     <span class="k">sarif_file:</span> kubeport.sarif</pre>
 <div style="height:14px"></div>

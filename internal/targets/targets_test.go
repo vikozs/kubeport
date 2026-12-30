@@ -1,6 +1,10 @@
 package targets
 
-import "testing"
+import (
+	"os"
+	"path/filepath"
+	"testing"
+)
 
 func TestResolve(t *testing.T) {
 	cases := map[string]struct {
@@ -77,5 +81,25 @@ func TestUnknown(t *testing.T) {
 	}
 	if _, err := Resolve("k3s:9.9"); err == nil {
 		t.Error("expected error for unknown version")
+	}
+}
+
+func TestProfileFiles(t *testing.T) {
+	dir := t.TempDir()
+	write := func(name, text string) string {
+		p := filepath.Join(dir, name)
+		if err := os.WriteFile(p, []byte(text), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		return p
+	}
+	got, err := Resolve(write("prod.yaml", "extends: k8s:1.32/eks\n"))
+	if err != nil || got.ID() != "k8s:1.32/prod" || got.Spec != filepath.Join(dir, "prod.yaml") {
+		t.Errorf("%v %+v", err, got)
+	}
+	a := filepath.Join(dir, "a.yaml")
+	write("a.yaml", "extends: "+write("b.yaml", "extends: "+a+"\n")+"\n")
+	if _, err := Resolve(a); err == nil {
+		t.Error("a cycle must be an error")
 	}
 }

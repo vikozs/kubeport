@@ -3,8 +3,11 @@
 package main
 
 import (
+	"bytes"
+	"errors"
 	"flag"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -26,6 +29,7 @@ const usage = `kubeport · portability linter and translator for Kubernetes work
 Usage:
   kubeport check     [flags] <path|chart|dir|->...   report what breaks on the target(s)
   kubeport translate [flags] <path|chart|dir|->...   rewrite what can be rewritten, print a diff
+                                                     (--write edits in place, --output DIR writes copies)
   kubeport explain   <rule-id>                       long-form explanation of a rule
   kubeport rules                                     list rules
   kubeport targets                                   list shipped targets and profiles
@@ -40,6 +44,9 @@ Examples:
   kubeport check --to openshift:4.19,k8s:1.32/eks --format sarif ./chart > kubeport.sarif
   helm template app ./chart | kubeport check --to openshift:4.19 -
   kubeport translate --to openshift:4.19/vsphere ./deploy --write
+
+Exit codes: 0 done, 1 findings at or above --fail-on, 2 bad command line, error,
+or an input that was not read completely.
 `
 
 func main() {
@@ -61,7 +68,7 @@ func main() {
 	case "targets":
 		err = cmdTargets()
 	case "profile":
-		err = cmdProfile(os.Args[2:])
+		code, err = cmdProfile(os.Args[2:])
 	case "version", "--version", "-v":
 		fmt.Println("kubeport", version)
 	case "help", "-h", "--help":
@@ -71,7 +78,7 @@ func main() {
 		os.Exit(2)
 	}
 	if err != nil {
-		fmt.Fprintln(os.Stderr, "kubeport:", err)
+		fmt.Fprintln(os.Stderr, "kubeport:", printable(err.Error()))
 		os.Exit(2)
 	}
 	os.Exit(code)
@@ -82,6 +89,8 @@ type common struct {
 	helmValues    multi
 	release       string
 	noRender      bool
+	skipInvalid   bool
+	allowEmpty    bool
 	disable, only multi
 }
 
@@ -92,48 +101,114 @@ func (c *common) bind(fs *flag.FlagSet) {
 	fs.Var(&c.helmValues, "f", "Helm values file (repeatable, short)")
 	fs.StringVar(&c.release, "release", "kubeport", "Helm release name used for rendering")
 	fs.BoolVar(&c.noRender, "no-render", false, "treat Helm charts and kustomizations as plain YAML directories")
+	fs.BoolVar(&c.skipInvalid, "skip-invalid", false, "do not fail when files of a directory cannot be parsed")
+	fs.BoolVar(&c.allowEmpty, "allow-empty", false, "do not fail when the input holds no Kubernetes objects")
 	fs.Var(&c.disable, "disable", "rule id to skip (repeatable, or comma-separated)")
 	fs.Var(&c.only, "rule", "run only this rule id (repeatable, or comma-separated)")
 }
 
-func (c *common) load(paths []string) (*model.Bundle, []*targets.Target, *targets.Target, error) {
+// input is what one target is checked against. Charts are rendered for each
+// target on its own, because they ask for its version and APIs.
+type input struct {
+	target *targets.Target
+	bundle *model.Bundle
+}
+
+func (c *common) load(paths []string) ([]input, *targets.Target, error) {
 	if len(paths) == 0 {
-		return nil, nil, nil, fmt.Errorf("no input given (a directory, file, chart or - for stdin)")
+		return nil, nil, fmt.Errorf("no input given (a directory, file, chart or - for stdin)")
 	}
 	if c.to == "" {
-		return nil, nil, nil, fmt.Errorf("--to is required (see `kubeport targets`)")
+		return nil, nil, fmt.Errorf("--to is required (see `kubeport targets`)")
+	}
+	if ids := c.ruleOptions().Unknown(); len(ids) > 0 {
+		return nil, nil, fmt.Errorf("unknown rule %s (see `kubeport rules`)", strings.Join(ids, ", "))
 	}
 	tos, err := targets.ResolveAll(c.to)
 	if err != nil {
-		return nil, nil, nil, err
+		return nil, nil, err
 	}
 	var from *targets.Target
 	if c.from != "" {
 		if from, err = targets.Resolve(c.from); err != nil {
-			return nil, nil, nil, err
+			return nil, nil, err
 		}
 	}
-	b, err := loader.Load(paths, loader.Options{HelmValues: c.helmValues, HelmRelease: c.release, NoRender: c.noRender})
-	if err != nil {
-		return nil, nil, nil, err
+	var stdin []byte
+	for _, p := range paths {
+		if p == "-" && stdin == nil {
+			if stdin, err = io.ReadAll(os.Stdin); err != nil {
+				return nil, nil, err
+			}
+		}
 	}
-	return b, tos, from, nil
+	var in []input
+	said := map[string]bool{}
+	say := func(prefix string, lines []string) {
+		for _, l := range lines {
+			if !said[l] {
+				said[l] = true
+				fmt.Fprintln(os.Stderr, "kubeport: "+prefix+printable(l))
+			}
+		}
+	}
+	for _, t := range tos {
+		b, err := loader.Load(paths, loader.Options{HelmValues: c.helmValues, HelmRelease: c.release, NoRender: c.noRender,
+			KubeVersion: t.Kubernetes + ".0", APIVersions: t.HelmAPIVersions(), Stdin: bytes.NewReader(stdin)})
+		if err != nil {
+			return nil, nil, err
+		}
+		say("", b.Notes)
+		say("skipping ", b.Skipped)
+		if len(b.Objects) == 0 && !c.allowEmpty {
+			return nil, nil, fmt.Errorf("no Kubernetes objects found in %s (--allow-empty accepts that)", strings.Join(paths, ", "))
+		}
+		in = append(in, input{t, b})
+	}
+	return in, from, nil
+}
+
+// incomplete is the error for a run that did not see every file.
+func (c *common) incomplete(in []input) error {
+	if n := len(in[0].bundle.Skipped); n > 0 && !c.skipInvalid {
+		return fmt.Errorf("%d file(s) were not read, so the result is incomplete (--skip-invalid accepts that; a Helm chart needs `helm` on PATH)", n)
+	}
+	return nil
 }
 
 func (c *common) ruleOptions() rules.Options {
 	return rules.Options{Disable: set(c.disable), Only: set(c.only)}
 }
 
-func runAll(b *model.Bundle, tos []*targets.Target, from *targets.Target, opt rules.Options, inputs []string) report.Run {
-	r := report.Run{Version: version, Inputs: inputs, Objects: len(b.Objects)}
+func runAll(in []input, from *targets.Target, opt rules.Options, inputs []string) report.Run {
+	r := report.Run{Version: version, Inputs: inputs, Objects: len(in[0].bundle.Objects)}
 	if from != nil {
 		r.From = from.ID()
 	}
-	for _, t := range tos {
-		fs := rules.Run(&rules.Context{From: from, To: t, Bundle: b}, opt)
-		r.Results = append(r.Results, report.TargetResult{Target: t, TargetID: t.ID(), Display: t.Display, Findings: fs, Summary: rules.Summarise(fs)})
+	for _, i := range in {
+		t := i.target
+		fs := rules.Run(&rules.Context{From: from, To: t, Bundle: i.bundle}, opt)
+		r.Results = append(r.Results, report.TargetResult{Target: t, TargetID: t.ID(), Display: t.Display,
+			Objects: len(i.bundle.Objects), Findings: fs, Summary: rules.Summarise(fs)})
 	}
 	return r
+}
+
+// flagError is the exit code for a command line that did not parse; the flag
+// package has already said why.
+func flagError(err error) int {
+	if errors.Is(err, flag.ErrHelp) {
+		return 0
+	}
+	return 2
+}
+
+func printable(s string) string {
+	lines := strings.Split(s, "\n")
+	for i := range lines {
+		lines[i] = model.Printable(lines[i])
+	}
+	return strings.Join(lines, "\n")
 }
 
 func cmdCheck(args []string) (int, error) {
@@ -148,13 +223,17 @@ func cmdCheck(args []string) (int, error) {
 	}
 	paths, err := parseInterspersed(fs, args)
 	if err != nil {
-		return 2, nil
+		return flagError(err), nil
 	}
-	b, tos, from, err := c.load(paths)
+	threshold, ok := rules.ParseSeverity(*failOn)
+	if !ok {
+		return 2, fmt.Errorf("unknown --fail-on %q", *failOn)
+	}
+	in, from, err := c.load(paths)
 	if err != nil {
 		return 2, err
 	}
-	run := runAll(b, tos, from, c.ruleOptions(), paths)
+	run := runAll(in, from, c.ruleOptions(), paths)
 
 	switch *format {
 	case "text":
@@ -177,15 +256,11 @@ func cmdCheck(args []string) (int, error) {
 		return 2, fmt.Errorf("unknown --format %q", *format)
 	}
 
-	if *failOn == "none" {
-		return 0, nil
-	}
-	threshold, ok := rules.ParseSeverity(*failOn)
-	if !ok {
-		return 2, fmt.Errorf("unknown --fail-on %q", *failOn)
+	if err := c.incomplete(in); err != nil {
+		return 2, err
 	}
 	for _, tr := range run.Results {
-		if len(tr.Findings) > 0 && rules.Max(tr.Findings) >= threshold {
+		if *failOn != "none" && len(tr.Findings) > 0 && rules.Max(tr.Findings) >= threshold {
 			return 1, nil
 		}
 	}
@@ -196,70 +271,84 @@ func cmdTranslate(args []string) (int, error) {
 	fs := flag.NewFlagSet("translate", flag.ContinueOnError)
 	var c common
 	c.bind(fs)
-	write := fs.Bool("write", false, "write the rewritten files in place (or into --output)")
-	outDir := fs.String("output", "", "directory to write results into instead of editing in place")
-	quiet := fs.Bool("quiet", false, "do not print the diff")
+	write := fs.Bool("write", false, "write the rewritten files in place")
+	outDir := fs.String("output", "", "write the changed files into this directory instead of editing in place")
+	quiet := fs.Bool("quiet", false, "do not print the diff (values of Secrets are always hidden in it)")
 	fs.Usage = func() {
 		fmt.Fprintln(os.Stderr, "Usage: kubeport translate [flags] <path>...")
 		fs.PrintDefaults()
 	}
 	paths, err := parseInterspersed(fs, args)
 	if err != nil {
-		return 2, nil
+		return flagError(err), nil
 	}
-	b, tos, from, err := c.load(paths)
+	in, from, err := c.load(paths)
 	if err != nil {
 		return 2, err
 	}
-	if len(tos) != 1 {
+	if len(in) != 1 {
 		return 2, fmt.Errorf("translate needs exactly one --to target")
 	}
-	to := tos[0]
-	findings := rules.Run(&rules.Context{From: from, To: to, Bundle: b}, c.ruleOptions())
-	res := translate.Apply(b, to, findings, set(c.only))
-
-	files, err := translate.RenderAll(b.Objects, res.Modified, *outDir)
+	b, to := in[0].bundle, in[0].target
+	ctx := &rules.Context{From: from, To: to, Bundle: b}
+	res := translate.Apply(ctx, c.ruleOptions())
+	files, err := translate.RenderAll(b, res.Modified, *outDir)
 	if err != nil {
 		return 2, err
 	}
 	if len(res.Changes) == 0 {
 		fmt.Println("kubeport: nothing to translate for", to.ID())
-		return 0, nil
+	} else {
+		fmt.Printf("kubeport %s · translate -> %s\n\n", version, to.ID())
 	}
-	fmt.Printf("kubeport %s · translate -> %s\n\n", version, to.ID())
 	for _, ch := range res.Changes {
-		fmt.Printf("  %-34s %-28s %s\n", ch.Object, ch.Rule, ch.Description)
+		fmt.Printf("  %-34s %-28s %s\n", printable(ch.Object), ch.Rule, printable(ch.Description))
 	}
 	if len(res.Notes) > 0 {
 		fmt.Println("\n  manual follow-up:")
 		for _, n := range res.Notes {
-			fmt.Printf("  - %s [%s]: %s\n", n.Object, n.Rule, n.Message)
+			fmt.Printf("  - %s [%s]: %s\n", printable(n.Object), n.Rule, printable(n.Message))
 		}
+	}
+	if len(res.Changes) == 0 {
+		return exit(0, c.incomplete(in))
 	}
 	if !*quiet {
 		fmt.Println()
 		for _, f := range files {
-			fmt.Print(translate.UnifiedDiff(f.Path, f.Before, f.After))
+			fmt.Print(printable(translate.UnifiedDiff(f.Path, translate.Redact(f.Before), translate.Redact(f.After))))
 		}
 	}
-	if *write {
+	if *write || *outDir != "" {
 		for _, f := range files {
-			if err := os.MkdirAll(filepath.Dir(f.Path), 0o755); err != nil {
+			if err := writeFile(f); err != nil {
 				return 2, err
 			}
-			if err := os.WriteFile(f.Path, []byte(f.After), 0o644); err != nil {
-				return 2, err
-			}
-			fmt.Println("  wrote", f.Path)
+			fmt.Println("  wrote", printable(f.Path))
 		}
 	} else {
 		fmt.Println("\n  (dry run: add --write to apply)")
 	}
 	// Re-check so the user sees what is left.
-	left := rules.Run(&rules.Context{From: from, To: to, Bundle: b}, c.ruleOptions())
-	s := rules.Summarise(left)
+	s := rules.Summarise(rules.Run(ctx, c.ruleOptions()))
 	fmt.Printf("\n  after translation: %d error, %d warn, %d info remaining for %s\n", s.Errors, s.Warnings, s.Infos, to.ID())
-	return 0, nil
+	return exit(0, c.incomplete(in))
+}
+
+func exit(code int, err error) (int, error) {
+	if err != nil {
+		return 2, err
+	}
+	return code, nil
+}
+
+// writeFile keeps the permissions of a file that exists and gives a new one
+// those of its source.
+func writeFile(f translate.FileOutput) error {
+	if err := os.MkdirAll(filepath.Dir(f.Path), 0o700); err != nil {
+		return err
+	}
+	return os.WriteFile(f.Path, []byte(f.After), f.Mode)
 }
 
 func cmdExplain(args []string) error {
@@ -316,30 +405,54 @@ func cmdTargets() error {
 	return nil
 }
 
-func cmdProfile(args []string) error {
+func cmdProfile(args []string) (int, error) {
 	if len(args) == 0 || args[0] != "init" {
-		return fmt.Errorf("usage: kubeport profile init [--extends <target>] [--out profile.yaml]")
+		return 2, fmt.Errorf("usage: kubeport profile init [--extends <target>] [--out profile.yaml] [--force]")
 	}
 	fs := flag.NewFlagSet("profile init", flag.ContinueOnError)
 	extends := fs.String("extends", "openshift:4.19", "base target the profile refines")
 	out := fs.String("out", "kubeport-profile.yaml", "file to write")
+	force := fs.Bool("force", false, "replace the file when it exists")
 	if err := fs.Parse(args[1:]); err != nil {
-		return nil
+		return flagError(err), nil
 	}
-	if _, err := targets.Resolve(*extends); err != nil {
-		return err
+	base, err := targets.Resolve(*extends)
+	if err != nil {
+		return 2, err
 	}
-	if err := os.WriteFile(*out, []byte(targets.ProfileTemplate(*extends)), 0o644); err != nil {
-		return err
+	how := os.O_WRONLY | os.O_CREATE | os.O_EXCL
+	if *force {
+		how = os.O_WRONLY | os.O_CREATE | os.O_TRUNC
+	}
+	f, err := os.OpenFile(*out, how, 0o644)
+	if errors.Is(err, os.ErrExist) {
+		return 2, fmt.Errorf("%s exists; --force replaces it", *out)
+	}
+	if err != nil {
+		return 2, err
+	}
+	_, err = f.WriteString(targets.ProfileTemplate(*extends, base))
+	if cerr := f.Close(); err == nil {
+		err = cerr
+	}
+	if err != nil {
+		return 2, err
 	}
 	fmt.Println("wrote", *out, "· edit it, then: kubeport check --to", *out, "./deploy")
-	return nil
+	return 0, nil
 }
 
 // parseInterspersed lets flags appear before or after positional arguments
 // (`kubeport translate ./deploy --write` works like `--write ./deploy`).
+// Everything after `--` is a path, whatever it starts with.
 func parseInterspersed(fs *flag.FlagSet, args []string) ([]string, error) {
-	var positional []string
+	var positional, paths []string
+	for i, a := range args {
+		if a == "--" {
+			args, paths = args[:i], args[i+1:]
+			break
+		}
+	}
 	for {
 		if err := fs.Parse(args); err != nil {
 			return nil, err
@@ -351,7 +464,7 @@ func parseInterspersed(fs *flag.FlagSet, args []string) ([]string, error) {
 			i++
 		}
 		if i >= len(rest) {
-			return positional, nil
+			return append(positional, paths...), nil
 		}
 		args = rest[i:]
 	}

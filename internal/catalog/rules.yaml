@@ -7,7 +7,7 @@ rules:
   - id: sec/run-as-root
     category: sec
     title: Container may run as root
-    summary: No runAsNonRoot and no non-zero runAsUser; the image's default user decides.
+    summary: runAsNonRoot is not set; without a runAsUser the image's default user decides, and PSA restricted wants the field even with one.
     detail: |
       OpenShift's restricted-v2 SCC and Pod Security Admission at the restricted
       level both reject pods that can run as UID 0. On k3s and upstream clusters
@@ -35,14 +35,16 @@ rules:
     summary: Missing capabilities.drop [ALL], or adding NET_RAW, SYS_ADMIN, SYS_PTRACE or similar.
     detail: |
       restricted-v2 and PSA restricted require drop: [ALL] and allow only
-      NET_BIND_SERVICE to be added back. Anything else is rejected.
+      NET_BIND_SERVICE to be added back. A missing drop is an error only under
+      PSA: restricted-v2 adds it at admission. Any other added capability is
+      rejected by both.
     docs: https://kubernetes.io/docs/concepts/security/pod-security-standards/#restricted
     fix: Adds capabilities.drop [ALL] to every container; added capabilities are reported but not removed.
 
   - id: sec/allow-privilege-escalation
     category: sec
     title: allowPrivilegeEscalation not set to false
-    summary: restricted-v2 and PSA restricted require allowPrivilegeEscalation=false on every container.
+    summary: PSA restricted requires allowPrivilegeEscalation=false on every container; restricted-v2 sets it when it is missing and rejects true.
     docs: https://kubernetes.io/docs/concepts/security/pod-security-standards/#restricted
     fix: Sets allowPrivilegeEscalation=false on every container.
 
@@ -69,8 +71,8 @@ rules:
 
   - id: sec/seccomp-profile
     category: sec
-    title: No seccomp profile
-    summary: PSA restricted requires seccompProfile.type RuntimeDefault or Localhost; OpenShift sets it for you via restricted-v2 but upstream does not.
+    title: No seccomp profile, or Unconfined
+    summary: PSA restricted requires seccompProfile.type RuntimeDefault or Localhost; OpenShift sets a missing one via restricted-v2, upstream does not. An explicit Unconfined is refused by both, and by PSA baseline.
     docs: https://kubernetes.io/docs/concepts/security/pod-security-standards/#restricted
     fix: Sets pod-level securityContext.seccompProfile.type=RuntimeDefault.
 
@@ -99,7 +101,7 @@ rules:
       Ingress with ssl-passthrough where the controller supports it; re-encrypt
       needs controller-specific annotations and is left for you to review.
     docs: https://docs.redhat.com/en/documentation/openshift_container_platform/4.19/html/networking/configuring-routes
-    fix: Rewrites the Route into a networking.k8s.io/v1 Ingress (host, path, backend service and port, edge TLS secret when tls.certificate is not inline).
+    fix: Rewrites the Route into a networking.k8s.io/v1 Ingress (host, path, backend service and port, edge TLS secret, address restriction on nginx and ALB). A Route with an address restriction stays as it is where the target has no annotation for it.
 
   - id: net/ingress-on-openshift
     category: net
@@ -110,19 +112,19 @@ rules:
       scenes), but controller-specific annotations are silently dropped. Rewrite
       rules, middlewares and rate limits vanish without an error.
     docs: https://docs.redhat.com/en/documentation/openshift_container_platform/4.19/html/networking/configuring-routes#nw-ingress-creating-a-route-via-an-ingress_route-configuration
-    fix: Rewrites a simple Ingress (one host, one path, one backend) into a Route with edge TLS; unsupported annotations are kept in the Route as a comment-style annotation for review.
+    fix: Rewrites a simple Ingress (one host, one path, one backend) into a Route with edge TLS; the annotations of the other controller are removed and listed for review.
 
   - id: net/foreign-ingress-annotations
     category: net
     title: Ingress annotations for a controller the target does not run
     summary: Annotations for a controller that is not installed on the target will be ignored.
     docs: https://kubernetes.io/docs/concepts/services-networking/ingress-controllers/
-    fix: Sets spec.ingressClassName to the target's default class when it has one; the foreign annotations are left in place and listed for review.
+    fix: Sets the target's default class when it has one (spec.ingressClassName, or the class annotation on GKE); the foreign annotations are left in place and listed for review.
 
   - id: net/ingress-class-missing
     category: net
-    title: Ingress without ingressClassName on a target with no default class
-    summary: Upstream Kubernetes ships no Ingress controller; an Ingress with no class is never reconciled.
+    title: Ingress whose class nothing on the target serves
+    summary: Upstream Kubernetes ships no Ingress controller; an Ingress is reconciled only when you install one for its class.
     docs: https://kubernetes.io/docs/concepts/services-networking/ingress/#default-ingress-class
     fix: ""
 
@@ -146,7 +148,7 @@ rules:
     title: StorageClass not available on the target
     summary: The PVC references a StorageClass the target does not have (or that belongs to another distribution).
     docs: https://kubernetes.io/docs/concepts/storage/storage-classes/
-    fix: Replaces the class using the target's storage.mapping table, or the target default class when no mapping exists.
+    fix: Replaces the class using the target's storage.mapping table, or the target default class when no mapping exists. A ReadWriteMany claim gets only a class that provides it.
 
   - id: stor/rwx-unsupported
     category: stor
@@ -176,14 +178,14 @@ rules:
     title: API version removed on the target's Kubernetes release
     summary: The object uses an apiVersion that no longer exists on the target.
     docs: https://kubernetes.io/docs/reference/using-api/deprecation-guide/
-    fix: Rewrites apiVersion to the replacement when the schema is compatible (Ingress v1beta1 to v1, CronJob, HPA v2, PDB v1, RBAC v1).
+    fix: Rewrites apiVersion to the replacement when the schema is compatible (Ingress v1beta1 to v1, CronJob, HPA v2 with its metrics, PDB v1, RBAC v1). CRDs, webhooks, CertificateSigningRequests and ResourceClaims are left for you.
 
   - id: api/deprecated
     category: api
     title: API version deprecated on the target's Kubernetes release
     summary: The apiVersion still works but will be removed; fix before the next upgrade.
     docs: https://kubernetes.io/docs/reference/using-api/deprecation-guide/
-    fix: ""
+    fix: Same rewrite as api/removed.
 
   - id: api/crd-missing
     category: api
@@ -198,7 +200,7 @@ rules:
     title: OpenShift Template outside OpenShift
     summary: template.openshift.io Templates are processed by `oc process`; nothing on k3s or upstream understands them.
     docs: https://docs.redhat.com/en/documentation/openshift_container_platform/4.19/html/images/using-templates
-    fix: Expands the Template into its objects, substituting parameter defaults and emitting a values file for the rest.
+    fix: Expands the Template into its objects, substituting parameter defaults and adding the template labels; parameters without a default stay as placeholders and are listed.
 
   - id: ocp/deploymentconfig
     category: ocp

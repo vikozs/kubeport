@@ -1,7 +1,7 @@
 - id: kubeport
   name: kubeport portability check
-  description: Check manifests for portability to the target in .kubeport.yaml or KUBEPORT_TO
-  entry: sh -c 'kubeport check --to "${KUBEPORT_TO:-openshift:4.19}" "$@"' --
+  description: Check manifests for portability to the target in KUBEPORT_TO (default openshift:4.19)
+  entry: sh -c 'kubeport check --allow-empty --to "${KUBEPORT_TO:-openshift:4.19}" -- "$@"' --
   language: system
   files: \.ya?ml$
   pass_filenames: true

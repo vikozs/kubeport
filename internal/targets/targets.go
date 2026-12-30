@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io/fs"
 	"os"
+	"path/filepath"
 	"sort"
 	"strconv"
 	"strings"
@@ -26,6 +27,9 @@ type Target struct {
 	Profile    string `yaml:"profile"` // e.g. eks, hosted; "" for default
 	Notes      string `yaml:"notes"`
 
+	// Spec is how the user named the target; it works again after --to.
+	Spec string `yaml:"-"`
+
 	// Admission model: "scc" (OpenShift), "psa" (Pod Security Admission) or "none".
 	Admission string `yaml:"admission"`
 	// PSALevel is the enforced PSA level when Admission == psa: privileged|baseline|restricted.
@@ -41,6 +45,9 @@ type Target struct {
 		Controller         string   `yaml:"controller"`
 		Routes             bool     `yaml:"routes"`
 		AnnotationPrefixes []string `yaml:"annotation_prefixes"`
+		// ClassAnnotation: the controller reads the class only from the
+		// kubernetes.io/ingress.class annotation, not from ingressClassName.
+		ClassAnnotation bool `yaml:"class_annotation"`
 	} `yaml:"ingress"`
 
 	LoadBalancer bool `yaml:"load_balancer"` // Service type=LoadBalancer gets an external address
@@ -111,6 +118,71 @@ func (t *Target) SupportsRWX(class string) bool {
 	return false
 }
 
+// ReplacementClass suggests a StorageClass of the target for a foreign one, ""
+// when there is none. A mapping inherited from a base target may name a class
+// that the profile does not have, so every candidate is checked.
+func (t *Target) ReplacementClass(class string, rwx bool) string {
+	listed := len(t.Storage.Classes) > 0
+	usable := func(c string) bool {
+		if c == "" || listed && !t.HasStorageClass(c) {
+			return false
+		}
+		return !rwx || t.SupportsRWX(c)
+	}
+	if c := t.Storage.Mapping[class]; usable(c) {
+		return c
+	}
+	if !listed {
+		return ""
+	}
+	if usable(t.Storage.DefaultClass) {
+		return t.Storage.DefaultClass
+	}
+	if rwx {
+		for _, c := range t.Storage.RWXClasses {
+			if usable(c) {
+				return c
+			}
+		}
+	}
+	return ""
+}
+
+// helmAPIs are the versions charts ask for with .Capabilities.APIVersions.Has.
+var helmAPIs = map[string][]string{
+	"route.openshift.io":      {"v1", "v1/Route"},
+	"image.openshift.io":      {"v1", "v1/ImageStream"},
+	"apps.openshift.io":       {"v1", "v1/DeploymentConfig"},
+	"template.openshift.io":   {"v1", "v1/Template"},
+	"build.openshift.io":      {"v1", "v1/BuildConfig"},
+	"project.openshift.io":    {"v1", "v1/Project"},
+	"config.openshift.io":     {"v1", "v1/ClusterVersion"},
+	"console.openshift.io":    {"v1", "v1/ConsoleLink"},
+	"security.openshift.io":   {"v1", "v1/SecurityContextConstraints"},
+	"operators.coreos.com":    {"v1alpha1", "v1alpha1/Subscription", "v1alpha1/ClusterServiceVersion"},
+	"monitoring.coreos.com":   {"v1", "v1/ServiceMonitor", "v1/PodMonitor", "v1/PrometheusRule"},
+	"snapshot.storage.k8s.io": {"v1", "v1/VolumeSnapshot", "v1/VolumeSnapshotClass"},
+	"traefik.io":              {"v1alpha1", "v1alpha1/IngressRoute", "v1alpha1/Middleware"},
+	"helm.cattle.io":          {"v1", "v1/HelmChart", "v1/HelmChartConfig"},
+	"metrics.k8s.io":          {"v1beta1"},
+	"cert-manager.io":         {"v1", "v1/Certificate", "v1/Issuer", "v1/ClusterIssuer"},
+	"external-secrets.io":     {"v1", "v1/ExternalSecret"},
+	"networking.gke.io":       {"v1", "v1/ManagedCertificate"},
+	"cloud.google.com":        {"v1", "v1/BackendConfig"},
+	"elbv2.k8s.aws":           {"v1beta1", "v1beta1/TargetGroupBinding"},
+}
+
+// HelmAPIVersions lists the API versions to pass to `helm template`.
+func (t *Target) HelmAPIVersions() []string {
+	var out []string
+	for _, g := range t.APIGroups {
+		for _, v := range helmAPIs[g] {
+			out = append(out, g+"/"+v)
+		}
+	}
+	return out
+}
+
 // IsOpenShift is sugar used by rules.
 func (t *Target) IsOpenShift() bool { return t.Name == "openshift" }
 func (t *Target) IsK3s() bool       { return t.Name == "k3s" }
@@ -118,8 +190,18 @@ func (t *Target) IsK3s() bool       { return t.Name == "k3s" }
 // Resolve parses "openshift:4.19", "k8s:1.32/eks", "k3s" (latest) or a path to
 // a profile YAML and returns a fully populated target.
 func Resolve(spec string) (*Target, error) {
+	t, err := resolve(spec, map[string]bool{})
+	if err != nil {
+		return nil, err
+	}
+	t.Spec = spec
+	return t, nil
+}
+
+// resolve carries the profile files already being read, to stop a cycle.
+func resolve(spec string, reading map[string]bool) (*Target, error) {
 	if strings.HasSuffix(spec, ".yaml") || strings.HasSuffix(spec, ".yml") {
-		return loadProfileFile(spec)
+		return loadProfileFile(spec, reading)
 	}
 	name, version, profile := split(spec)
 	if version == "" {
@@ -237,13 +319,22 @@ func merge(dst, src map[string]any) map[string]any {
 
 // loadProfileFile reads a user profile. It must declare `extends: k8s:1.32`
 // (or similar); every other field overlays the base.
-func loadProfileFile(path string) (*Target, error) {
+func loadProfileFile(path string, reading map[string]bool) (*Target, error) {
+	id := path
+	if abs, err := filepath.Abs(path); err == nil {
+		id = abs
+	}
+	if reading[id] {
+		return nil, fmt.Errorf("%s: profile extends itself", path)
+	}
+	reading[id] = true
 	b, err := os.ReadFile(path)
 	if err != nil {
 		return nil, err
 	}
 	var head struct {
 		Extends string `yaml:"extends"`
+		Profile string `yaml:"profile"`
 	}
 	if err := yaml.Unmarshal(b, &head); err != nil {
 		return nil, fmt.Errorf("%s: %w", path, err)
@@ -251,7 +342,7 @@ func loadProfileFile(path string) (*Target, error) {
 	if head.Extends == "" {
 		return nil, fmt.Errorf("%s: profile must set `extends: <name>:<version>`", path)
 	}
-	base, err := Resolve(head.Extends)
+	base, err := resolve(head.Extends, reading)
 	if err != nil {
 		return nil, err
 	}
@@ -262,7 +353,7 @@ func loadProfileFile(path string) (*Target, error) {
 	if base.Display != short {
 		base.Display = short + " (" + base.Display + ")"
 	}
-	if base.Profile == "" {
+	if head.Profile == "" {
 		base.Profile = strings.TrimSuffix(strings.TrimSuffix(fileBase(path), ".yaml"), ".yml")
 	}
 	return base, nil
@@ -346,38 +437,49 @@ func versionLess(a, b string) bool {
 	return len(pa) < len(pb)
 }
 
-// ProfileTemplate returns a starter profile file for `kubeport profile init`.
-func ProfileTemplate(extends string) string {
-	return fmt.Sprintf(`# kubeport cluster profile
+// ProfileTemplate returns a starter profile file for `kubeport profile init`,
+// filled with the facts of the base target.
+func ProfileTemplate(extends string, base *Target) string {
+	list := func(l []string) string { return "[" + strings.Join(l, ", ") + "]" }
+	var b strings.Builder
+	fmt.Fprintf(&b, `# kubeport cluster profile
 # Describe what YOUR cluster accepts. Anything omitted inherits from `+"`extends`"+`.
+# The values below are those of %s: change what differs.
 extends: %s
 profile: my-cluster
 display: My production cluster
 
-# Admission: for OpenShift keep scc; for k8s/k3s choose psa + level.
-# admission: psa
-# psa_level: restricted
-
-storage:
-  classes: [thin-csi, ocs-storagecluster-ceph-rbd, ocs-storagecluster-cephfs]
-  default_class: thin-csi
-  rwx_classes: [ocs-storagecluster-cephfs]
-  mapping:
-    local-path: thin-csi
-    gp2: thin-csi
-    gp3: thin-csi
-    standard: thin-csi
-
-ingress:
-  default_class: openshift-default
-
-# CRD API groups installed on the cluster (kubectl api-resources -o name | awk -F. 'NF>1{sub($1".","");print}' | sort -u)
-api_groups:
-  - monitoring.coreos.com
-  - cert-manager.io
-  - external-secrets.io
-
-quotas_enforced: true
-network_policy_default_deny: true
-`, extends)
+# Admission: for OpenShift keep scc; for k8s/k3s choose psa + level
+# (privileged, baseline or restricted).
+admission: %s
+`, extends, extends, base.Admission)
+	if base.Admission == "psa" {
+		fmt.Fprintf(&b, "psa_level: %s\n", base.PSALevel)
+	}
+	if len(base.Storage.Classes) > 0 {
+		fmt.Fprintf(&b, "\nstorage:\n  classes: %s\n  default_class: %q\n  rwx_classes: %s\n",
+			list(base.Storage.Classes), base.Storage.DefaultClass, list(base.Storage.RWXClasses))
+	} else {
+		b.WriteString(`
+# StorageClasses of the cluster. When set, any other class is an error.
+# storage:
+#   classes: [fast, shared]
+#   default_class: fast
+#   rwx_classes: [shared]
+#   mapping:            # foreign class: class of this cluster
+#     local-path: fast
+`)
+	}
+	if base.Ingress.DefaultClass != "" {
+		fmt.Fprintf(&b, "\ningress:\n  default_class: %s\n", base.Ingress.DefaultClass)
+	} else {
+		b.WriteString("\n# ingress:\n#   default_class: nginx\n#   controller: nginx\n")
+	}
+	b.WriteString("\n# CRD API groups installed on the cluster (kubectl api-resources -o name | awk -F. 'NF>1{sub($1\".\",\"\");print}' | sort -u)\napi_groups:\n")
+	for _, g := range base.APIGroups {
+		b.WriteString("  - " + g + "\n")
+	}
+	fmt.Fprintf(&b, "\nload_balancer: %t\nquotas_enforced: %t\nnetwork_policy_default_deny: %t\n",
+		base.LoadBalancer, base.QuotasEnforced, base.NetworkPolicyDefaultDeny)
+	return b.String()
 }

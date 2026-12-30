@@ -48,15 +48,20 @@ func (r runAsRoot) Check(c *Context, obj *model.Object) []Finding {
 			uid, hasUID := effective(psc, csc, "runAsUser")
 			nonRoot, hasNonRoot := effective(psc, csc, "runAsNonRoot")
 			if hasUID {
-				if n, ok := model.Int64(uid); ok && n == 0 {
-					sev := Warn
+				n, ok := model.Int64(uid)
+				if ok && n == 0 {
+					sev, msg := Info, "container %q runs as UID 0; %s allows it here, OpenShift restricted-v2 and PSA restricted reject it"
 					if c.Strict() {
-						sev = Error
+						sev, msg = Error, "container %q runs as UID 0; %s rejects it"
 					}
 					out = append(out, c.finding(r.ID(), sev, obj, ct.Path+".securityContext.runAsUser",
-						fmt.Sprintf("container %q runs as UID 0; %s rejects it", ct.Name, admissionName(c)), false))
+						fmt.Sprintf(msg, ct.Name, admissionName(c)), false))
+					continue
 				}
-				continue
+				if c.To.Admission != "psa" || !c.Strict() {
+					continue
+				}
+				// PSA restricted wants runAsNonRoot: true next to a non-zero UID as well.
 			}
 			if b, _ := model.Bool(nonRoot); hasNonRoot && b {
 				continue
@@ -111,9 +116,9 @@ func (r fixedUID) Check(c *Context, obj *model.Object) []Finding {
 				out = append(out, c.finding(r.ID(), Warn, obj, path+".runAsGroup",
 					fmt.Sprintf("%s pins runAsGroup=%d; %s requires the GID to be in the project range (root group 0 is the portable choice)", who, n, c.To.DefaultSCC), true))
 			}
-			if n, ok := model.Int64(sc["fsGroup"]); ok && n != 0 {
-				out = append(out, c.finding(r.ID(), Warn, obj, path+".fsGroup",
-					fmt.Sprintf("%s pins fsGroup=%d; %s requires fsGroup in the project range", who, n, c.To.DefaultSCC), true))
+			if n, ok := model.Int64(sc["fsGroup"]); ok {
+				out = append(out, c.finding(r.ID(), Error, obj, path+".fsGroup",
+					fmt.Sprintf("%s pins fsGroup=%d; %s rejects an fsGroup outside the project range", who, n, c.To.DefaultSCC), true))
 			}
 		}
 		check(ps.SecurityContext(), ps.Path+".securityContext", "pod")
@@ -158,12 +163,15 @@ func (r capabilities) Check(c *Context, obj *model.Object) []Finding {
 				added = toStrings(caps["add"])
 			}
 			if !dropAll {
-				sev := Info
-				if c.Strict() {
+				sev, msg := Info, "container %q does not drop ALL capabilities"
+				switch {
+				case c.To.Admission == "scc":
+					msg += "; " + c.To.DefaultSCC + " does it at admission, PSA restricted requires it in the manifest"
+				case c.Strict():
 					sev = Error
 				}
 				out = append(out, c.finding(r.ID(), sev, obj, ct.Path+".securityContext.capabilities.drop",
-					fmt.Sprintf("container %q does not drop ALL capabilities", ct.Name), c.Strict()))
+					fmt.Sprintf(msg, ct.Name), c.Strict()))
 			}
 			for _, a := range added {
 				up := strings.ToUpper(a)
@@ -207,14 +215,17 @@ func (r privEsc) Check(c *Context, obj *model.Object) []Finding {
 	var out []Finding
 	for _, ps := range obj.PodSpecs() {
 		for _, ct := range ps.Containers() {
-			sc := ct.SecurityContext()
-			if sc != nil {
-				if b, ok := model.Bool(sc["allowPrivilegeEscalation"]); ok && !b {
-					continue
-				}
+			b, set := model.Bool(ct.SecurityContext()["allowPrivilegeEscalation"])
+			if set && !b {
+				continue
 			}
-			out = append(out, c.finding(r.ID(), Error, obj, ct.Path+".securityContext.allowPrivilegeEscalation",
-				fmt.Sprintf("container %q must set allowPrivilegeEscalation: false", ct.Name), true))
+			sev, msg := Error, "container %q must set allowPrivilegeEscalation: false"
+			if !set && c.To.Admission == "scc" {
+				sev = Info
+				msg = "container %q does not set allowPrivilegeEscalation: false; " + c.To.DefaultSCC + " does it at admission, PSA restricted requires it in the manifest"
+			}
+			out = append(out, c.finding(r.ID(), sev, obj, ct.Path+".securityContext.allowPrivilegeEscalation",
+				fmt.Sprintf(msg, ct.Name), true))
 		}
 	}
 	return out
@@ -235,7 +246,7 @@ func (r privileged) Check(c *Context, obj *model.Object) []Finding {
 			if b, ok := model.Bool(sc["privileged"]); ok && b {
 				sev := Info
 				msg := fmt.Sprintf("container %q is privileged; allowed here, but needs the privileged SCC or a PSA privileged namespace elsewhere", ct.Name)
-				if !c.To.PrivilegedAllowed {
+				if c.refuses(c.To.PrivilegedAllowed) {
 					sev = Error
 					msg = fmt.Sprintf("container %q is privileged; %s refuses it (needs the privileged SCC or a PSA privileged namespace)", ct.Name, admissionName(c))
 				}
@@ -257,7 +268,7 @@ func (r hostNamespaces) Check(c *Context, obj *model.Object) []Finding {
 			if b, ok := model.Bool(ps.Spec[k]); ok && b {
 				msg := fmt.Sprintf("%s: true is allowed by %s here, refused by OpenShift restricted-v2 and PSA baseline/restricted", k, admissionName(c))
 				sev := Info
-				if !c.To.PrivilegedAllowed {
+				if c.refuses(c.To.PrivilegedAllowed) {
 					sev = Error
 					msg = fmt.Sprintf("%s: true is refused by %s", k, admissionName(c))
 				}
@@ -279,7 +290,7 @@ func (r hostPath) Check(c *Context, obj *model.Object) []Finding {
 			if hp, ok := v["hostPath"].(map[string]any); ok {
 				msg := fmt.Sprintf("volume %q mounts host path %s; allowed by %s here, refused by OpenShift restricted-v2 and PSA baseline/restricted", model.Str(v["name"]), model.Str(hp["path"]), admissionName(c))
 				sev := Info
-				if !c.To.HostPathAllowed {
+				if c.refuses(c.To.HostPathAllowed) {
 					sev = Error
 					msg = fmt.Sprintf("volume %q mounts host path %s; refused by %s", model.Str(v["name"]), model.Str(hp["path"]), admissionName(c))
 				}
@@ -295,35 +306,42 @@ type seccomp struct{}
 
 func (seccomp) ID() string { return "sec/seccomp-profile" }
 func (r seccomp) Check(c *Context, obj *model.Object) []Finding {
-	if c.To.Admission != "psa" || c.To.PSALevel != "restricted" {
+	if !c.Baseline() {
 		return nil
 	}
+	required := c.To.Admission == "psa" && c.Strict() // an SCC fills in a missing one
 	var out []Finding
+	refused := func(typ, path, who string) {
+		out = append(out, c.finding(r.ID(), Error, obj, path+".securityContext.seccompProfile",
+			fmt.Sprintf("%s asks for seccomp profile %q; %s accepts RuntimeDefault or Localhost", who, typ, admissionName(c)), false))
+	}
 	for _, ps := range obj.PodSpecs() {
-		psc := ps.SecurityContext()
-		podOK := hasSeccomp(psc)
+		podType := seccompType(ps.SecurityContext())
+		if !seccompOK(podType) && podType != "" {
+			refused(podType, ps.Path, "pod")
+		}
+		missing := ""
 		for _, ct := range ps.Containers() {
-			if podOK || hasSeccomp(ct.SecurityContext()) {
-				continue
+			switch t := seccompType(ct.SecurityContext()); {
+			case t == "" && podType == "" && missing == "":
+				missing = ct.Name
+			case t != "" && !seccompOK(t):
+				refused(t, ct.Path, "container "+strconvQuote(ct.Name))
 			}
+		}
+		if required && missing != "" { // one finding per pod is enough
 			out = append(out, c.finding(r.ID(), Error, obj, ps.Path+".securityContext.seccompProfile",
-				fmt.Sprintf("container %q has no seccompProfile; PSA restricted requires RuntimeDefault or Localhost", ct.Name), true))
-			break // one finding per pod is enough
+				fmt.Sprintf("container %q has no seccompProfile; PSA restricted requires RuntimeDefault or Localhost", missing), true))
 		}
 	}
 	return out
 }
 
-func hasSeccomp(sc map[string]any) bool {
-	if sc == nil {
-		return false
-	}
-	sp, ok := sc["seccompProfile"].(map[string]any)
-	if !ok {
-		return false
-	}
-	t := model.Str(sp["type"])
-	return t == "RuntimeDefault" || t == "Localhost"
+func seccompOK(t string) bool { return t == "RuntimeDefault" || t == "Localhost" }
+
+func seccompType(sc map[string]any) string {
+	sp, _ := sc["seccompProfile"].(map[string]any)
+	return model.Str(sp["type"])
 }
 
 // ------------------------------------------------------------------ pspUsage

@@ -8,6 +8,7 @@ import (
 
 	"github.com/vikozs/kubeport/internal/catalog"
 	"github.com/vikozs/kubeport/internal/model"
+	"github.com/vikozs/kubeport/internal/ocptemplate"
 	"github.com/vikozs/kubeport/internal/targets"
 )
 
@@ -80,6 +81,13 @@ func (c *Context) Baseline() bool {
 	return c.Strict() || (c.To.Admission == "psa" && c.To.PSALevel == "baseline")
 }
 
+// refuses reports whether admission turns down pods that PSA baseline forbids
+// (privileged, host namespaces, hostPath). allowed is the target's own flag; a
+// profile that only raises psa_level inherits it as true.
+func (c *Context) refuses(allowed bool) bool {
+	return !allowed || c.To.Admission == "psa" && c.Baseline()
+}
+
 func (c *Context) finding(rule string, sev Severity, obj *model.Object, path, msg string, fixable bool) Finding {
 	f := Finding{Rule: rule, Severity: sev, Sev: sev.String(), Path: path, Message: msg, Fixable: fixable, Target: c.To.ID(), obj: obj}
 	if obj != nil {
@@ -87,6 +95,9 @@ func (c *Context) finding(rule string, sev Severity, obj *model.Object, path, ms
 		f.Source = obj.Source
 	} else {
 		f.Object = "(bundle)"
+		if len(c.Bundle.Objects) > 0 {
+			f.Source = c.Bundle.Objects[0].Source // reports need some file to point at
+		}
 	}
 	if meta, ok := catalog.Rule(rule); ok {
 		f.Docs = meta.Docs
@@ -109,6 +120,12 @@ type BundleRule interface {
 var registry []any
 
 func register(r any) { registry = append(registry, r) }
+
+// emitter is a rule that also reports under other ids. It runs when any of
+// them is enabled; findings are then filtered by their own id.
+type emitter interface {
+	Emits() []string
+}
 
 // marker registers an id that is emitted by another rule's Check, so it shows
 // up in `kubeport rules` and can be disabled.
@@ -153,20 +170,60 @@ func (o Options) enabled(id string) bool {
 	return true
 }
 
+func (o Options) wants(r interface{ ID() string }) bool {
+	if e, ok := r.(emitter); ok {
+		for _, id := range e.Emits() {
+			if o.enabled(id) {
+				return true
+			}
+		}
+		return false
+	}
+	return o.enabled(r.ID())
+}
+
+// Unknown returns the ids that name no rule, sorted.
+func (o Options) Unknown() []string {
+	known := map[string]bool{}
+	for _, id := range IDs() {
+		known[id] = true
+	}
+	var out []string
+	for _, m := range []map[string]bool{o.Disable, o.Only} {
+		for id := range m {
+			if !known[id] {
+				out = append(out, id)
+			}
+		}
+	}
+	sort.Strings(out)
+	return out
+}
+
 // Run evaluates every rule against every object for one target.
 func Run(c *Context, opt Options) []Finding {
-	var out []Finding
+	out := []Finding{} // not nil: it is an empty list in JSON
+	c, inside := withTemplates(c)
 	for _, r := range registry {
 		switch rr := r.(type) {
 		case Rule:
-			if !opt.enabled(rr.ID()) {
+			if !opt.wants(rr) {
 				continue
 			}
 			for _, obj := range c.Bundle.Objects {
-				out = append(out, rr.Check(c, obj)...)
+				fs := rr.Check(c, obj)
+				if t := inside[obj]; t != nil {
+					for i := range fs {
+						// The rewrite works on the expanded objects, not in the Template.
+						fs[i].Object += " (in " + t.Ref() + ")"
+						fs[i].Fixable = false
+						fs[i].obj = t
+					}
+				}
+				out = append(out, fs...)
 			}
 		case BundleRule:
-			if !opt.enabled(rr.ID()) {
+			if !opt.wants(rr) {
 				continue
 			}
 			out = append(out, rr.CheckBundle(c)...)
@@ -191,6 +248,31 @@ func Run(c *Context, opt Options) []Finding {
 		return out[i].Object < out[j].Object
 	})
 	return out
+}
+
+// withTemplates adds the objects of every OpenShift Template to a copy of the
+// bundle, so they are checked like the ones that will be created from it. The
+// map says which Template an added object comes from.
+func withTemplates(c *Context) (*Context, map[*model.Object]*model.Object) {
+	inside := map[*model.Object]*model.Object{}
+	var added []*model.Object
+	for _, o := range c.Bundle.Objects {
+		if ocptemplate.Is(o) {
+			objs, _, _ := ocptemplate.Expand(o)
+			for _, n := range objs {
+				inside[n] = o
+			}
+			added = append(added, objs...)
+		}
+	}
+	if len(added) == 0 {
+		return c, inside
+	}
+	b := *c.Bundle
+	b.Objects = append(append([]*model.Object{}, c.Bundle.Objects...), added...)
+	cc := *c
+	cc.Bundle = &b
+	return &cc, inside
 }
 
 // Summary counts findings per severity.
